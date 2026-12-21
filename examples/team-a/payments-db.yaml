@@ -1,0 +1,9 @@
+apiVersion: platform.ibtisam-iq.com/v1alpha1
+kind: Postgres
+metadata:
+  name: payments
+  namespace: team-a
+spec:
+  parameters:
+    size: small
+    storage: 1Gi
