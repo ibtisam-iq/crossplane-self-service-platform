@@ -1,0 +1,142 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: postgres-cnpg
+spec:
+  compositeTypeRef:
+    apiVersion: platform.ibtisam-iq.com/v1alpha1
+    kind: Postgres
+  mode: Pipeline
+  pipeline:
+  - step: compose-postgres
+    functionRef:
+      name: function-patch-and-transform
+    input:
+      apiVersion: pt.fn.crossplane.io/v1beta1
+      kind: Resources
+      resources:
+
+      # 1. One Secret, rendered from OpenBao, read by CNPG (bootstrap + managed role)
+      #    and by the application. OpenBao path: tenants/<namespace>/<name>
+      - name: credentials
+        base:
+          apiVersion: external-secrets.io/v1
+          kind: ExternalSecret
+          spec:
+            refreshInterval: 1m
+            secretStoreRef:
+              kind: SecretStore
+              name: openbao
+            target:
+              creationPolicy: Owner
+              template:
+                type: kubernetes.io/basic-auth
+                metadata:
+                  labels:
+                    cnpg.io/reload: "true"
+                data:
+                  username: "{{ .username }}"
+                  password: "{{ .password }}"
+            data:
+            - secretKey: username
+              remoteRef: {key: placeholder, property: username}
+            - secretKey: password
+              remoteRef: {key: placeholder, property: password}
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+          transforms:
+          - {type: string, string: {type: Format, fmt: "%s-credentials"}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.target.name
+          transforms:
+          - {type: string, string: {type: Format, fmt: "%s-credentials"}}
+        - type: CombineFromComposite
+          combine:
+            variables:
+            - fromFieldPath: metadata.namespace
+            - fromFieldPath: metadata.name
+            strategy: string
+            string: {fmt: "%s/%s"}
+          toFieldPath: spec.data[0].remoteRef.key
+        - type: CombineFromComposite
+          combine:
+            variables:
+            - fromFieldPath: metadata.namespace
+            - fromFieldPath: metadata.name
+            strategy: string
+            string: {fmt: "%s/%s"}
+          toFieldPath: spec.data[1].remoteRef.key
+        - type: ToCompositeFieldPath
+          fromFieldPath: spec.target.name
+          toFieldPath: status.secretName
+
+      # 2. The database itself, run by the CloudNativePG operator.
+      - name: cluster
+        base:
+          apiVersion: postgresql.cnpg.io/v1
+          kind: Cluster
+          spec:
+            instances: 1
+            storage:
+              size: 1Gi
+            resources:
+              requests: {cpu: 250m, memory: 512Mi}
+              limits: {memory: 512Mi}
+            bootstrap:
+              initdb:
+                database: app
+                owner: app
+                secret:
+                  name: placeholder
+            managed:
+              roles:
+              - name: app
+                ensure: present
+                login: true
+                passwordSecret:
+                  name: placeholder
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.storage
+          toFieldPath: spec.storage.size
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.size
+          toFieldPath: spec.resources.requests.memory
+          transforms:
+          - {type: map, map: {small: 512Mi, medium: 1Gi}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.size
+          toFieldPath: spec.resources.limits.memory
+          transforms:
+          - {type: map, map: {small: 512Mi, medium: 1Gi}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.bootstrap.initdb.secret.name
+          transforms:
+          - {type: string, string: {type: Format, fmt: "%s-credentials"}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.managed.roles[0].passwordSecret.name
+          transforms:
+          - {type: string, string: {type: Format, fmt: "%s-credentials"}}
+        - type: CombineFromComposite
+          combine:
+            variables:
+            - fromFieldPath: metadata.name
+            - fromFieldPath: metadata.namespace
+            strategy: string
+            string: {fmt: "%s-rw.%s.svc:5432"}
+          toFieldPath: metadata.annotations[platform.ibtisam-iq.com/endpoint]
+        - type: ToCompositeFieldPath
+          fromFieldPath: metadata.annotations[platform.ibtisam-iq.com/endpoint]
+          toFieldPath: status.endpoint
+
+  - step: automatically-detect-ready-composed-resources
+    functionRef:
+      name: function-auto-ready

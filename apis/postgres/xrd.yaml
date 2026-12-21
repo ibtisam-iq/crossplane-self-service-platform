@@ -1,0 +1,46 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: postgres.platform.ibtisam-iq.com
+spec:
+  # Namespaced: a tenant creates its database inside its own namespace. No claim needed.
+  scope: Namespaced
+  group: platform.ibtisam-iq.com
+  names:
+    kind: Postgres
+    plural: postgres
+  versions:
+  - name: v1alpha1
+    served: true
+    referenceable: true
+    additionalPrinterColumns:
+    - name: ENDPOINT
+      type: string
+      jsonPath: .status.endpoint
+    - name: SECRET
+      type: string
+      jsonPath: .status.secretName
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              parameters:
+                type: object
+                properties:
+                  size:
+                    type: string
+                    enum: [small, medium]
+                    default: small
+                  storage:
+                    type: string
+                    default: 1Gi
+          status:
+            type: object
+            properties:
+              endpoint:
+                type: string
+              secretName:
+                type: string
