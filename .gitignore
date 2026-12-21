@@ -1,0 +1,27 @@
+# Saved terminal output while working (the curated copies live in evidence/terminal/)
+/terminal.txt
+*.log
+
+# OS and editor clutter
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Cluster credentials and kcp state: never in Git
+*.kubeconfig
+kubeconfig
+.kcp/
+kcp-data/
+
+# Local environment and scratch
+.env
+/tmp/
+/scratch/
+.claude/settings.local.json
+
+# Internal working files: kept locally, never pushed
+status.md
+CLAUDE.md
+COMMITS.md
+.claude/
