@@ -1,0 +1,48 @@
+# Two Applications = two owners.
+#   platform-apis : the platform team's product (XRDs + Compositions)
+#   tenants       : what tenants commit (Tenant, Postgres, VirtualMachine, their apps)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-apis
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"   # APIs before anything that uses them
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ibtisam-iq/crossplane-self-service-platform.git
+    targetRevision: main
+    path: apis
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenants
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ibtisam-iq/crossplane-self-service-platform.git
+    targetRevision: main
+    path: examples
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      # prune is OFF on purpose: deleting a file must never silently delete a tenant's database.
+      prune: false
+      selfHeal: true
+    syncOptions:
+    # The Tenant/Postgres CRDs exist only after Crossplane establishes the XRDs.
+    - SkipDryRunOnMissingResource=true
