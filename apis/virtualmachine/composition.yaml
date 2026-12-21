@@ -1,0 +1,118 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: virtualmachine-kubevirt
+spec:
+  compositeTypeRef:
+    apiVersion: platform.ibtisam-iq.com/v1alpha1
+    kind: VirtualMachine
+  mode: Pipeline
+  pipeline:
+  - step: compose-vm
+    functionRef:
+      name: function-patch-and-transform
+    input:
+      apiVersion: pt.fn.crossplane.io/v1beta1
+      kind: Resources
+      resources:
+
+      # 1. The KubeVirt VirtualMachine. KubeVirt turns it into a virt-launcher pod running QEMU.
+      - name: vm
+        base:
+          apiVersion: kubevirt.io/v1
+          kind: VirtualMachine
+          spec:
+            runStrategy: Always
+            template:
+              metadata:
+                labels: {}
+              spec:
+                domain:
+                  cpu: {cores: 1}
+                  devices:
+                    disks:
+                    - name: rootdisk
+                      disk: {bus: virtio}
+                    - name: cloudinit
+                      disk: {bus: virtio}
+                    interfaces:
+                    - name: default
+                      masquerade: {}
+                  resources:
+                    # Explicit limits: KubeVirt then sizes the virt-launcher pod limit as
+                    # guest memory + QEMU overhead, instead of inheriting the tenant
+                    # LimitRange default (512Mi), which is too small for that pod.
+                    requests: {memory: 256Mi}
+                    limits: {memory: 256Mi}
+                networks:
+                - name: default
+                  pod: {}
+                volumes:
+                - name: rootdisk
+                  containerDisk:
+                    image: placeholder
+                # A NoCloud seed disk: the guest finds its config on a local disk instead of
+                # retrying a metadata service that does not exist in this cluster.
+                - name: cloudinit
+                  cloudInitNoCloud:
+                    userData: |
+                      #cloud-config
+                      hostname: platform-vm
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.template.metadata.labels[platform.ibtisam-iq.com/vm]
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.image
+          toFieldPath: spec.template.spec.volumes[0].containerDisk.image
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.instanceType
+          toFieldPath: spec.template.spec.domain.resources.requests.memory
+          transforms:
+          - {type: map, map: {v1.small: 256Mi, v1.medium: 512Mi}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.instanceType
+          toFieldPath: spec.template.spec.domain.resources.limits.memory
+          transforms:
+          - {type: map, map: {v1.small: 256Mi, v1.medium: 512Mi}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.running
+          toFieldPath: spec.runStrategy
+          transforms:
+          - {type: convert, convert: {toType: string}}
+          - type: map
+            map: {"true": Always, "false": Halted}
+        - type: ToCompositeFieldPath
+          fromFieldPath: status.printableStatus
+          toFieldPath: status.state
+
+      # 2. A stable in-cluster address for SSH into the VM.
+      - name: ssh
+        base:
+          apiVersion: v1
+          kind: Service
+          spec:
+            ports:
+            - {name: ssh, port: 22, targetPort: 22}
+            selector: {}
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+          transforms:
+          - {type: string, string: {type: Format, fmt: "%s-ssh"}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.selector[platform.ibtisam-iq.com/vm]
+        - type: ToCompositeFieldPath
+          fromFieldPath: spec.clusterIP
+          toFieldPath: status.ip
+        readinessChecks:
+        - type: None
+
+  - step: automatically-detect-ready-composed-resources
+    functionRef:
+      name: function-auto-ready

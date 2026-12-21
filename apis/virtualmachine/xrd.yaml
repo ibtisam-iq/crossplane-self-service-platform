@@ -1,0 +1,49 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: virtualmachines.platform.ibtisam-iq.com
+spec:
+  scope: Namespaced
+  group: platform.ibtisam-iq.com
+  names:
+    kind: VirtualMachine
+    plural: virtualmachines
+  versions:
+  - name: v1alpha1
+    served: true
+    referenceable: true
+    additionalPrinterColumns:
+    - name: STATE
+      type: string
+      jsonPath: .status.state
+    - name: IP
+      type: string
+      jsonPath: .status.ip
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              parameters:
+                type: object
+                properties:
+                  instanceType:
+                    type: string
+                    enum: [v1.small, v1.medium]
+                    default: v1.small
+                    description: v1.small = 1 vCPU / 256Mi, v1.medium = 1 vCPU / 512Mi
+                  image:
+                    type: string
+                    default: quay.io/kubevirt/cirros-container-disk-demo:v1.10.0
+                  running:
+                    type: boolean
+                    default: true
+          status:
+            type: object
+            properties:
+              state:
+                type: string
+              ip:
+                type: string
