@@ -1,0 +1,64 @@
+# The tenant's own application. Not part of any platform API: it only consumes one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  namespace: team-a
+  annotations:
+    # Stakater Reloader: roll this Deployment whenever this Secret changes.
+    secret.reloader.stakater.com/reload: orders-credentials
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels: {app: inventory}
+  template:
+    metadata:
+      labels: {app: inventory}
+    spec:
+      initContainers:
+      # The app runs db.create_all() at startup and crashes if login fails.
+      # This gate waits until the current password actually works.
+      - name: wait-for-login
+        image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
+        command: ["sh", "-c", "until psql \"$DATABASE_URL\" -c 'select 1' >/dev/null 2>&1; do echo waiting for database login; sleep 2; done"]
+        env: &dbenv
+        - name: DB_USER
+          valueFrom: {secretKeyRef: {name: orders-credentials, key: username}}
+        - name: DB_PASS
+          valueFrom: {secretKeyRef: {name: orders-credentials, key: password}}
+        - name: DATABASE_URL
+          value: postgresql://$(DB_USER):$(DB_PASS)@orders-rw:5432/app
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+      containers:
+      - name: app
+        image: mibtisam/python-monolith:latest
+        command: ["sh", "-c", "gunicorn --bind 0.0.0.0:5000 --workers 1 --timeout 120 run:app"]
+        ports:
+        - containerPort: 5000
+        env: *dbenv
+        readinessProbe:
+          httpGet: {path: /health, port: 5000}   # runs SELECT 1
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket: {port: 5000}                # never touches the database
+          initialDelaySeconds: 15
+        resources:
+          requests: {cpu: 100m, memory: 160Mi}
+          limits: {memory: 320Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  namespace: team-a
+spec:
+  selector: {app: inventory}
+  ports:
+  - port: 80
+    targetPort: 5000

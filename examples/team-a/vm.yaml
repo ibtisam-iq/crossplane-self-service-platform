@@ -1,0 +1,8 @@
+apiVersion: platform.ibtisam-iq.com/v1alpha1
+kind: VirtualMachine
+metadata:
+  name: jumpbox
+  namespace: team-a
+spec:
+  parameters:
+    instanceType: v1.small

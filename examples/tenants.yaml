@@ -1,0 +1,17 @@
+apiVersion: platform.ibtisam-iq.com/v1alpha1
+kind: Tenant
+metadata:
+  name: team-a
+spec:
+  parameters:
+    owner: team-a-admins
+    size: small
+---
+apiVersion: platform.ibtisam-iq.com/v1alpha1
+kind: Tenant
+metadata:
+  name: team-b
+spec:
+  parameters:
+    owner: team-b-admins
+    size: small
