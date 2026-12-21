@@ -1,0 +1,244 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: tenant
+spec:
+  compositeTypeRef:
+    apiVersion: platform.ibtisam-iq.com/v1alpha1
+    kind: Tenant
+  mode: Pipeline
+  pipeline:
+  - step: compose-tenant
+    functionRef:
+      name: function-patch-and-transform
+    input:
+      apiVersion: pt.fn.crossplane.io/v1beta1
+      kind: Resources
+      resources:
+
+      # 1. The namespace itself. Native Kubernetes kind, composed directly (no provider).
+      - name: namespace
+        base:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            labels:
+              platform.ibtisam-iq.com/tenant: "true"
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+        - type: ToCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: status.namespace
+        readinessChecks:
+        - type: MatchString
+          fieldPath: status.phase
+          matchString: Active
+
+      # 2. Quota sized by spec.parameters.size.
+      - name: quota
+        base:
+          apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: tenant-quota
+          spec:
+            hard:
+              requests.cpu: "2"
+              requests.memory: 2Gi
+              pods: "10"
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.namespace
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.size
+          toFieldPath: spec.hard[requests.cpu]
+          transforms:
+          - type: map
+            map: {small: "2", medium: "4"}
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.size
+          toFieldPath: spec.hard[requests.memory]
+          transforms:
+          - type: map
+            map: {small: 2Gi, medium: 4Gi}
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.size
+          toFieldPath: spec.hard[pods]
+          transforms:
+          - type: map
+            map: {small: "10", medium: "20"}
+        readinessChecks:
+        - type: None
+
+      # 3. Defaults, so pods without requests are not rejected by the quota.
+      - name: limitrange
+        base:
+          apiVersion: v1
+          kind: LimitRange
+          metadata:
+            name: tenant-defaults
+          spec:
+            limits:
+            - type: Container
+              defaultRequest: {cpu: 100m, memory: 128Mi}
+              default: {cpu: 500m, memory: 512Mi}
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.namespace
+        readinessChecks:
+        - type: None
+
+      # 4. Ingress only from pods in the same namespace.
+      - name: default-deny
+        base:
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: default-deny-cross-tenant
+          spec:
+            podSelector: {}
+            policyTypes: [Ingress]
+            ingress:
+            - from:
+              - podSelector: {}
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.namespace
+        readinessChecks:
+        - type: None
+
+      # 5. Platform operators that must reach tenant pods (CNPG talks to each instance on 8000).
+      - name: allow-platform-operators
+        base:
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: allow-platform-operators
+          spec:
+            podSelector: {}
+            policyTypes: [Ingress]
+            ingress:
+            - from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: cnpg-system
+              ports:
+              - {port: 8000, protocol: TCP}
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.namespace
+        readinessChecks:
+        - type: None
+
+      # 6. The owner group gets the static platform role tenant-admin in this namespace.
+      - name: owner-binding
+        base:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: tenant-admin
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: tenant-admin
+          subjects:
+          - apiGroup: rbac.authorization.k8s.io
+            kind: Group
+            name: placeholder
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.namespace
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.owner
+          toFieldPath: subjects[0].name
+        readinessChecks:
+        - type: None
+
+      # 7. Identity the tenant uses to read its own secrets from OpenBao.
+      - name: secrets-reader
+        base:
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: secrets-reader
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.namespace
+        readinessChecks:
+        - type: None
+
+      # 8. A SecretStore scoped to this tenant: OpenBao role tenant-<name> can only read tenants/<name>/*.
+      - name: secret-store
+        base:
+          apiVersion: external-secrets.io/v1
+          kind: SecretStore
+          metadata:
+            name: openbao
+          spec:
+            provider:
+              vault:
+                server: http://openbao.openbao.svc:8200
+                path: tenants
+                version: v2
+                auth:
+                  kubernetes:
+                    mountPath: kubernetes
+                    role: placeholder
+                    serviceAccountRef:
+                      name: secrets-reader
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.namespace
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.provider.vault.auth.kubernetes.role
+          transforms:
+          - type: string
+            string:
+              type: Format
+              fmt: tenant-%s
+
+      # 9. The tenant's own kcp workspace, created in kcp (a different API server)
+      #    through provider-kubernetes and the 'kcp' ClusterProviderConfig.
+      #    Added later as requested.
+      - name: kcp-workspace
+        base:
+          apiVersion: kubernetes.m.crossplane.io/v1alpha1
+          kind: Object
+          metadata:
+            namespace: platform-system
+          spec:
+            providerConfigRef:
+              kind: ClusterProviderConfig
+              name: kcp
+            forProvider:
+              manifest:
+                apiVersion: tenancy.kcp.io/v1alpha1
+                kind: Workspace
+                metadata:
+                  name: placeholder
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+          transforms:
+          - {type: string, string: {type: Format, fmt: "kcp-workspace-%s"}}
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.forProvider.manifest.metadata.name
+        - type: ToCompositeFieldPath
+          fromFieldPath: status.atProvider.manifest.spec.URL
+          toFieldPath: status.workspaceURL
+
+  - step: automatically-detect-ready-composed-resources
+    functionRef:
+      name: function-auto-ready

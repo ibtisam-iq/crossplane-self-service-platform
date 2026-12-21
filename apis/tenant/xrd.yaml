@@ -1,0 +1,53 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: tenants.platform.ibtisam-iq.com
+spec:
+  # Cluster scope: a Tenant creates a Namespace, and a Namespaced XR can only
+  # compose resources inside its own namespace.
+  scope: Cluster
+  group: platform.ibtisam-iq.com
+  names:
+    kind: Tenant
+    plural: tenants
+  versions:
+  - name: v1alpha1
+    served: true
+    referenceable: true
+    additionalPrinterColumns:
+    - name: NAMESPACE
+      type: string
+      jsonPath: .status.namespace
+    - name: KCP-WORKSPACE
+      type: string
+      jsonPath: .status.workspaceURL
+    - name: SIZE
+      type: string
+      jsonPath: .spec.parameters.size
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            required: [parameters]
+            properties:
+              parameters:
+                type: object
+                required: [owner]
+                properties:
+                  owner:
+                    type: string
+                    description: Group that becomes tenant-admin inside the tenant namespace.
+                  size:
+                    type: string
+                    enum: [small, medium]
+                    default: small
+                    description: Sets the namespace quota.
+          status:
+            type: object
+            properties:
+              namespace:
+                type: string
+              workspaceURL:
+                type: string
