@@ -1,0 +1,29 @@
+# Renders every Composition without a cluster on each push and pull request, to show broken ones.
+# It does not block Argo CD, which syncs main on its own.
+name: render
+on: [push, pull_request]
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Function versions match in packages.yaml and functions.yaml
+      run: |
+        # render reads functions.yaml, the cluster installs packages.yaml: they must pin the same versions.
+        diff <(grep 'package:.*function-' platform/crossplane/packages.yaml | sort) \
+             <(grep 'package:.*function-' platform/crossplane/functions.yaml | sort)
+    # Same CLI version as the Crossplane the platform runs.
+    - name: Install Crossplane CLI
+      run: |
+        curl -fsSL https://raw.githubusercontent.com/crossplane/crossplane/main/install.sh | XP_VERSION=v2.5.0 sh
+        sudo mv crossplane /usr/local/bin/
+    # Pinned: without --crossplane-version, render uses the newest stable image. 5m leaves time for image pulls.
+    # render takes one resource, so only the first Tenant is cut out of examples/tenants.yaml.
+    # Without --xrd, render skips the XRD defaults and still exits 0; the last grep catches that.
+    - name: Render every API against its example, with XRD defaults applied
+      run: |
+        awk 'BEGIN{RS="---"} NR==1' examples/tenants.yaml > /tmp/tenant.yaml
+        crossplane composition render --crossplane-version=v2.5.0 --timeout=5m /tmp/tenant.yaml apis/tenant/composition.yaml platform/crossplane/functions.yaml --xrd=apis/tenant/xrd.yaml > /dev/null
+        crossplane composition render --crossplane-version=v2.5.0 --timeout=5m examples/team-a/orders-db.yaml apis/postgres/composition.yaml platform/crossplane/functions.yaml --xrd=apis/postgres/xrd.yaml > /dev/null
+        crossplane composition render --crossplane-version=v2.5.0 --timeout=5m examples/team-a/vm.yaml apis/virtualmachine/composition.yaml platform/crossplane/functions.yaml --xrd=apis/virtualmachine/xrd.yaml \
+          | grep -q 'image: quay.io/kubevirt/cirros-container-disk-demo'
