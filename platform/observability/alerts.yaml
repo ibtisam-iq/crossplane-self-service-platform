@@ -1,0 +1,26 @@
+# Alerts on the platform's own controllers. No release label is needed:
+# gitops-observability.yaml sets ruleSelectorNilUsesHelmValues to false.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: platform-alerts
+  namespace: monitoring
+spec:
+  groups:
+  - name: crossplane
+    rules:
+    # A managed resource (e.g. a Helm Release or a kcp Object) exists but is not Ready.
+    - alert: CrossplaneManagedResourceNotReady
+      expr: (sum by (gvk) (crossplane_managed_resource_exists) - sum by (gvk) (crossplane_managed_resource_ready)) > 0
+      # Long enough that a short not-Ready during an upgrade does not alert. Same below.
+      for: 10m
+      labels: {severity: warning}
+      annotations:
+        summary: "{{ $value }} {{ $labels.gvk }} resource(s) not Ready for 10 minutes"
+    # A platform API controller keeps failing to reconcile.
+    - alert: CompositeReconcileErrors
+      expr: sum by (controller) (rate(controller_runtime_reconcile_total{namespace="crossplane-system",controller=~"composite/.*",result="error"}[5m])) > 0
+      for: 10m
+      labels: {severity: warning}
+      annotations:
+        summary: "{{ $labels.controller }} is failing to reconcile"

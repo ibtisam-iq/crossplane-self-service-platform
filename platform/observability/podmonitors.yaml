@@ -1,0 +1,25 @@
+# Scrape Crossplane core and every provider/function pod on their 'metrics' port.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: crossplane
+  namespace: crossplane-system
+spec:
+  selector:
+    matchExpressions:
+    - {key: app, operator: In, values: [crossplane]}
+  podMetricsEndpoints:
+  - port: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: crossplane-packages
+  namespace: crossplane-system
+spec:
+  selector:
+    matchExpressions:
+    # Crossplane puts this label on every provider and function pod.
+    - {key: pkg.crossplane.io/revision, operator: Exists}
+  podMetricsEndpoints:
+  - port: metrics
