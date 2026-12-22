@@ -1,11 +1,14 @@
+# Defines the VirtualMachine API that tenants use. Argo CD applies it from apis/.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
   name: virtualmachines.platform.ibtisam-iq.com
 spec:
+  # Namespaced: a tenant creates VMs inside its own namespace.
   scope: Namespaced
   group: platform.ibtisam-iq.com
   names:
+    # KubeVirt has a kind with this name: use virtualmachines.platform.ibtisam-iq.com in kubectl.
     kind: VirtualMachine
     plural: virtualmachines
   versions:
@@ -16,6 +19,7 @@ spec:
     - name: STATE
       type: string
       jsonPath: .status.state
+    # Address of the SSH Service, not of the guest.
     - name: IP
       type: string
       jsonPath: .status.ip
@@ -31,12 +35,15 @@ spec:
                 properties:
                   instanceType:
                     type: string
+                    # Fixed menu: a tenant picks a size, not raw CPU and memory.
                     enum: [v1.small, v1.medium]
                     default: v1.small
                     description: v1.small = 1 vCPU / 256Mi, v1.medium = 1 vCPU / 512Mi
                   image:
                     type: string
+                    # CirrOS is a tiny test image that boots fast, which matters under CPU emulation.
                     default: quay.io/kubevirt/cirros-container-disk-demo:v1.10.0
+                  # false stops the VM without deleting it.
                   running:
                     type: boolean
                     default: true

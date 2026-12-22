@@ -1,3 +1,5 @@
+# Defines the Tenant API. Argo CD applies it from apis/.
+# Only the platform team creates Tenants: tenant-admin has no rights on them.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
@@ -18,6 +20,7 @@ spec:
     - name: NAMESPACE
       type: string
       jsonPath: .status.namespace
+    # Empty until the kcp workspace exists and its URL is copied back.
     - name: KCP-WORKSPACE
       type: string
       jsonPath: .status.workspaceURL
@@ -38,9 +41,12 @@ spec:
                 properties:
                   owner:
                     type: string
+                    # Refuses an empty owner at request time: the RoleBinding needs a group name.
+                    minLength: 1
                     description: Group that becomes tenant-admin inside the tenant namespace.
                   size:
                     type: string
+                    # Fixed menu, anything else is refused: small 2 CPU/2Gi/10 pods, medium 4 CPU/4Gi/20 pods.
                     enum: [small, medium]
                     default: small
                     description: Sets the namespace quota.

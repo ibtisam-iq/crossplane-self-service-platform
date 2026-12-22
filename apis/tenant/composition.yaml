@@ -1,3 +1,5 @@
+# Builds a Tenant: a namespace with quota, network policies, RBAC, secret access, a kcp workspace.
+# Argo CD applies it from apis/; platform/rbac/rbac.yaml must exist first.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -31,12 +33,13 @@ spec:
         - type: ToCompositeFieldPath
           fromFieldPath: metadata.name
           toFieldPath: status.namespace
+        # A Namespace has no Ready condition, so wait for phase Active.
         readinessChecks:
         - type: MatchString
           fieldPath: status.phase
           matchString: Active
 
-      # 2. Quota sized by spec.parameters.size.
+      # 2. Quota sized by spec.parameters.size, so one team cannot starve the others.
       - name: quota
         base:
           apiVersion: v1
@@ -52,6 +55,7 @@ spec:
         - type: FromCompositeFieldPath
           fromFieldPath: metadata.name
           toFieldPath: metadata.namespace
+        # small fits one database, the two-pod app, its rollout pod and a debug pod.
         - type: FromCompositeFieldPath
           fromFieldPath: spec.parameters.size
           toFieldPath: spec.hard[requests.cpu]
@@ -70,6 +74,7 @@ spec:
           transforms:
           - type: map
             map: {small: "10", medium: "20"}
+        # This kind has no Ready condition; existing is enough. Same for the None checks below.
         readinessChecks:
         - type: None
 
@@ -101,6 +106,8 @@ spec:
             name: default-deny-cross-tenant
           spec:
             podSelector: {}
+            # Outbound stays open, so OpenBao has its own policy in platform/rbac/rbac.yaml.
+            # Egress rules would also need exceptions for DNS and the API server.
             policyTypes: [Ingress]
             ingress:
             - from:
@@ -184,7 +191,9 @@ spec:
             name: openbao
           spec:
             provider:
+              # ESO's Vault provider works with OpenBao, which keeps Vault's API.
               vault:
+                # Plain HTTP: OpenBao runs in dev mode here, without TLS. Production uses HTTPS.
                 server: http://openbao.openbao.svc:8200
                 path: tenants
                 version: v2
@@ -192,6 +201,7 @@ spec:
                   kubernetes:
                     mountPath: kubernetes
                     role: placeholder
+                    # Logs in with this ServiceAccount's token, so no static credential is stored.
                     serviceAccountRef:
                       name: secrets-reader
         patches:
@@ -210,11 +220,13 @@ spec:
       # 9. The tenant's own kcp workspace, created in kcp (a different API server)
       #    through provider-kubernetes and the 'kcp' ClusterProviderConfig.
       #    Added later as requested.
+      #    Needs platform/kcp/connect-crossplane.sh first, or the Tenant stays not Ready.
       - name: kcp-workspace
         base:
           apiVersion: kubernetes.m.crossplane.io/v1alpha1
           kind: Object
           metadata:
+            # A Tenant is cluster-scoped, but an Object needs a namespace.
             namespace: platform-system
           spec:
             providerConfigRef:
@@ -235,6 +247,7 @@ spec:
         - type: FromCompositeFieldPath
           fromFieldPath: metadata.name
           toFieldPath: spec.forProvider.manifest.metadata.name
+        # Copied back one reconcile after the workspace is built, so it can be empty at first.
         - type: ToCompositeFieldPath
           fromFieldPath: status.atProvider.manifest.spec.URL
           toFieldPath: status.workspaceURL

@@ -1,3 +1,5 @@
+# Builds a Postgres: one ExternalSecret for the password and one CloudNativePG Cluster.
+# Argo CD applies it from apis/; platform/rbac/rbac.yaml must exist first.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -23,21 +25,26 @@ spec:
           apiVersion: external-secrets.io/v1
           kind: ExternalSecret
           spec:
+            # A new password in OpenBao reaches the Secret within a minute.
             refreshInterval: 1m
             secretStoreRef:
               kind: SecretStore
               name: openbao
             target:
+              # ESO owns the Secret: deleting the ExternalSecret deletes it too.
               creationPolicy: Owner
               template:
+                # The Secret type CNPG expects: username and password.
                 type: kubernetes.io/basic-auth
                 metadata:
                   labels:
+                    # CNPG watches Secrets with this label, so a rotated password reaches the database.
                     cnpg.io/reload: "true"
                 data:
                   username: "{{ .username }}"
                   password: "{{ .password }}"
             data:
+            # key is patched below to <namespace>/<name>, so a request only points at its own path.
             - secretKey: username
               remoteRef: {key: placeholder, property: username}
             - secretKey: password
@@ -79,18 +86,22 @@ spec:
           apiVersion: postgresql.cnpg.io/v1
           kind: Cluster
           spec:
+            # One instance is a lab choice: no failover. Production needs a standby.
             instances: 1
             storage:
               size: 1Gi
             resources:
               requests: {cpu: 250m, memory: 512Mi}
+              # No CPU limit here, so the default from the tenant LimitRange applies.
               limits: {memory: 512Mi}
             bootstrap:
+              # Sets the password once, when the database is created.
               initdb:
                 database: app
                 owner: app
                 secret:
                   name: placeholder
+            # Applies every later password change (ALTER ROLE), so database and app stay in step.
             managed:
               roles:
               - name: app
@@ -105,6 +116,11 @@ spec:
         - type: FromCompositeFieldPath
           fromFieldPath: spec.parameters.storage
           toFieldPath: spec.storage.size
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.parameters.size
+          toFieldPath: spec.resources.requests.cpu
+          transforms:
+          - {type: map, map: {small: 250m, medium: 500m}}
         - type: FromCompositeFieldPath
           fromFieldPath: spec.parameters.size
           toFieldPath: spec.resources.requests.memory
@@ -125,6 +141,7 @@ spec:
           toFieldPath: spec.managed.roles[0].passwordSecret.name
           transforms:
           - {type: string, string: {type: Format, fmt: "%s-credentials"}}
+        # Built as an annotation here; the next patch copies it up to status.endpoint.
         - type: CombineFromComposite
           combine:
             variables:
@@ -137,6 +154,7 @@ spec:
           fromFieldPath: metadata.annotations[platform.ibtisam-iq.com/endpoint]
           toFieldPath: status.endpoint
 
+  # No readinessChecks above: ExternalSecret and Cluster both report Ready.
   - step: automatically-detect-ready-composed-resources
     functionRef:
       name: function-auto-ready

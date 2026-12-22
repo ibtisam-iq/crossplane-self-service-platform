@@ -1,3 +1,4 @@
+# team-a's request for a VM. image and running come from the API defaults.
 apiVersion: platform.ibtisam-iq.com/v1alpha1
 kind: VirtualMachine
 metadata:

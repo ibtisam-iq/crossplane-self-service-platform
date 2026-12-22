@@ -1,3 +1,4 @@
+# Defines the Postgres API that tenants use. Argo CD applies it from apis/.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
@@ -32,11 +33,15 @@ spec:
                 properties:
                   size:
                     type: string
+                    # Fixed menu, anything else is refused: small 250m CPU/512Mi, medium 500m CPU/1Gi.
                     enum: [small, medium]
                     default: small
                   storage:
                     type: string
                     default: 1Gi
+                    # A Kubernetes size in Mi or Gi; anything else is refused when the request is made,
+                    # not later by the CloudNativePG operator.
+                    pattern: '^[1-9][0-9]*(Mi|Gi)$'
           status:
             type: object
             properties:

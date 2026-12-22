@@ -11,6 +11,7 @@ spec:
   replicas: 2
   strategy:
     type: RollingUpdate
+    # Old pods serve until a new one is Ready; the quota must have room for that extra pod.
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
@@ -24,6 +25,7 @@ spec:
       # The app runs db.create_all() at startup and crashes if login fails.
       # This gate waits until the current password actually works.
       - name: wait-for-login
+        # The Postgres image CNPG runs by default, so psql is included.
         image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
         command: ["sh", "-c", "until psql \"$DATABASE_URL\" -c 'select 1' >/dev/null 2>&1; do echo waiting for database login; sleep 2; done"]
         env: &dbenv
@@ -31,25 +33,29 @@ spec:
           valueFrom: {secretKeyRef: {name: orders-credentials, key: username}}
         - name: DB_PASS
           valueFrom: {secretKeyRef: {name: orders-credentials, key: password}}
+        # Kubernetes fills in both variables. seed.sh writes hex passwords, so no URL escaping.
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASS)@orders-rw:5432/app
         resources:
           requests: {cpu: 50m, memory: 64Mi}
       containers:
       - name: app
+        # latest on purpose, this is a demo app; a production Deployment pins a version.
         image: mibtisam/python-monolith:latest
+        # The image starts 3 workers by default; one is enough here and saves memory.
         command: ["sh", "-c", "gunicorn --bind 0.0.0.0:5000 --workers 1 --timeout 120 run:app"]
         ports:
         - containerPort: 5000
         env: *dbenv
         readinessProbe:
-          httpGet: {path: /health, port: 5000}   # runs SELECT 1
+          httpGet: {path: /health, port: 5000}   # runs SELECT 1, so Ready means the database is reachable
           periodSeconds: 5
         livenessProbe:
-          tcpSocket: {port: 5000}                # never touches the database
+          tcpSocket: {port: 5000}                # never touches the database, so a database outage does not restart pods
           initialDelaySeconds: 15
         resources:
           requests: {cpu: 100m, memory: 160Mi}
+          # No CPU limit here, so the default from the tenant LimitRange applies.
           limits: {memory: 320Mi}
 ---
 apiVersion: v1

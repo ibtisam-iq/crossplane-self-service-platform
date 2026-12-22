@@ -1,13 +1,14 @@
 # Two Applications = two owners.
 #   platform-apis : the platform team's product (XRDs + Compositions)
-#   tenants       : what tenants commit (Tenant, Postgres, VirtualMachine, their apps)
+#   tenants       : the Tenants the platform team orders, and what each team runs inside them
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: platform-apis
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"   # APIs before anything that uses them
+    # Orders the two only when a parent Application creates them; kubectl apply ignores it.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   project: default
   source:
@@ -20,6 +21,7 @@ spec:
     server: https://kubernetes.default.svc
   syncPolicy:
     automated:
+      # Removing an XRD file from Git removes that API and every resource made from it.
       prune: true
       selfHeal: true
 ---
@@ -29,6 +31,7 @@ metadata:
   name: tenants
   namespace: argocd
 spec:
+  # The default project allows any kind in any namespace; an AppProject would restrict tenants.
   project: default
   source:
     repoURL: https://github.com/ibtisam-iq/crossplane-self-service-platform.git

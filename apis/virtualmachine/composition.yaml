@@ -1,3 +1,5 @@
+# Builds a VirtualMachine: one KubeVirt VM and one Service for SSH.
+# Argo CD applies it from apis/; platform/rbac/rbac.yaml must exist first.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -37,6 +39,7 @@ spec:
                       disk: {bus: virtio}
                     interfaces:
                     - name: default
+                      # The guest sits behind the pod's IP through NAT.
                       masquerade: {}
                   resources:
                     # Explicit limits: KubeVirt then sizes the virt-launcher pod limit as
@@ -49,19 +52,21 @@ spec:
                   pod: {}
                 volumes:
                 - name: rootdisk
+                  # Disk image pulled from a registry, so there is no volume to manage.
                   containerDisk:
+                    # Set by a patch below. Offline render needs --xrd, or this value stays without an error.
                     image: placeholder
                 # A NoCloud seed disk: the guest finds its config on a local disk instead of
                 # retrying a metadata service that does not exist in this cluster.
+                # userData is set by the cloudInitNoCloud patch below, so each VM gets its own hostname.
                 - name: cloudinit
                   cloudInitNoCloud:
-                    userData: |
-                      #cloud-config
-                      hostname: platform-vm
+                    userData: placeholder
         patches:
         - type: FromCompositeFieldPath
           fromFieldPath: metadata.name
           toFieldPath: metadata.name
+        # Label on the VM's pod; the SSH Service below selects it.
         - type: FromCompositeFieldPath
           fromFieldPath: metadata.name
           toFieldPath: spec.template.metadata.labels[platform.ibtisam-iq.com/vm]
@@ -82,9 +87,15 @@ spec:
           fromFieldPath: spec.parameters.running
           toFieldPath: spec.runStrategy
           transforms:
+          # map does not accept a boolean, so convert to a string first.
           - {type: convert, convert: {toType: string}}
           - type: map
             map: {"true": Always, "false": Halted}
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.template.spec.volumes[1].cloudInitNoCloud.userData
+          transforms:
+          - {type: string, string: {type: Format, fmt: "#cloud-config\nhostname: %s\n"}}
         - type: ToCompositeFieldPath
           fromFieldPath: status.printableStatus
           toFieldPath: status.state
@@ -107,9 +118,11 @@ spec:
         - type: FromCompositeFieldPath
           fromFieldPath: metadata.name
           toFieldPath: spec.selector[platform.ibtisam-iq.com/vm]
+        # The Service address survives a VM restart; the pod address does not.
         - type: ToCompositeFieldPath
           fromFieldPath: spec.clusterIP
           toFieldPath: status.ip
+        # A Service has no Ready condition to wait for.
         readinessChecks:
         - type: None
 

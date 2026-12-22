@@ -1,3 +1,5 @@
+# team-a's request for a second database.
+# Seed its password first: platform/openbao/seed.sh team-a payments
 apiVersion: platform.ibtisam-iq.com/v1alpha1
 kind: Postgres
 metadata:

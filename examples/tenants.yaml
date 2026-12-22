@@ -1,3 +1,4 @@
+# The platform's tenants, ordered by the platform team. Argo CD applies this file.
 apiVersion: platform.ibtisam-iq.com/v1alpha1
 kind: Tenant
 metadata:
@@ -5,6 +6,7 @@ metadata:
 spec:
   parameters:
     owner: team-a-admins
+    # Two databases, the app, the VM and a debug pod leave no room in small (2Gi) for a rollout.
     size: medium
 ---
 apiVersion: platform.ibtisam-iq.com/v1alpha1
