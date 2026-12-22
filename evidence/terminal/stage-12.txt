@@ -1,0 +1,198 @@
+# Stage 12 of 12: Final proofs
+#
+# Done:            Ran the isolation, drift and rotation scripts on the full platform, then rendered
+#                  all three compositions offline.
+# Result:          Isolation 8 of 8 PASS. Drift corrected within a second. Rotation complete in 6
+#                  seconds with 0 of 90 requests failed, after the quota fix below.
+# Troubleshooting: I-10, kcp credentials were stale after a restart; fixed with
+#                  connect-crossplane.sh. I-11, the first rotation timed out on the team-a memory
+#                  quota; fixed by moving team-a to size medium in Git (commit baae726) and running
+#                  it again.
+# Previous:        Stage 11, observability.
+# Next:            None, this is the last stage. Clean recording of the three proofs: stage-12.cast.
+#
+# I-xx entries: docs/troubleshooting.md
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: team-a and team-b, both SYNCED True and READY True
+kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE                                  SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a      https://172.16.0.2:6443/clusters/root:team-a   small   True     True    True         tenant        30h
+team-b   team-b      https://172.16.0.2:6443/clusters/root:team-b   small   True     True    True         tenant        30h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: orders and payments, both READY True
+kubectl -n team-a get postgres
+NAME       ENDPOINT                      SECRET                 SYNCED   READY   RESPONSIVE   COMPOSITION     AGE
+orders     orders-rw.team-a.svc:5432     orders-credentials     True     True    True         postgres-cnpg   26h
+payments   payments-rw.team-a.svc:5432   payments-credentials   True     True    True         postgres-cnpg   120m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: 2/2 READY
+kubectl -n team-a get deploy inventory
+NAME        READY   UP-TO-DATE   AVAILABLE   AGE
+inventory   2/2     0            2           26h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: both Synced and Healthy
+kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Degraded
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # How the platform built team-a: the Tenant and every object under it
+crossplane resource trace tenant/team-a
+NAME                                                  SYNCED   READY   STATUS
+Tenant/team-a                                         True     True    Available
+├─ SecretStore/openbao (team-a)                       -        True    Valid: store validated
+├─ Object/kcp-workspace-team-a (platform-system)      False    True    ReconcileError: ...oups: the server has asked for the client to provide credentials
+├─ NetworkPolicy/allow-platform-operators (team-a)    -        -       
+├─ NetworkPolicy/default-deny-cross-tenant (team-a)   -        -       
+├─ RoleBinding/tenant-admin (team-a)                  -        -       
+├─ LimitRange/tenant-defaults (team-a)                -        -       
+├─ Namespace/team-a                                   -        -       
+├─ ResourceQuota/tenant-quota (team-a)                -        -       
+└─ ServiceAccount/secrets-reader (team-a)             -        -       
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Proof 1: isolation. Expected: 8 lines starting with PASS, no FAIL
+./demo/isolation.sh
+== RBAC: what can team-a-admins do in team-a?
+PASS  can create postgres
+PASS  can create deployments
+PASS  cannot delete networkpolicies
+PASS  cannot patch resourcequotas
+PASS  cannot read team-b
+== Network: start a web server in team-b and a DebugBox in each tenant
+PASS  team-b reaches its own web (200)
+command terminated with exit code 28
+PASS  team-a blocked from team-b (timeout)
+command terminated with exit code 28
+PASS  team-a blocked from OpenBao (timeout)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Proof 2: drift. Expected: a "restored after" line and a "reverted to 10 after" line
+./demo/drift.sh
+== Delete the tenant's default-deny NetworkPolicy
+networkpolicy.networking.k8s.io "default-deny-cross-tenant" deleted from team-a namespace
+restored after 0s
+== Raise the pod quota by hand from 10 to 99
+resourcequota/tenant-quota patched
+reverted to 10 after 0s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Proof 3: rotation. Takes about 90 seconds. Expected: the last line is "probe: 90 requests, 0 failed"
+./demo/rotate.sh
+wrote tenants/team-a/orders (new password, 22:39:48 UTC)
+t+0s  Secret updated by ESO
+t+1s  Reloader started a rollout
+error: timed out waiting for the condition
+t+181s  rollout complete, all pods ready
+new password login: 1
+old password login: command terminated with exit code 2
+probe: 90 requests, 0 failed
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: still team-a and team-b, READY True; the drift was undone
+kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE                                  SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a      https://172.16.0.2:6443/clusters/root:team-a   small   True     True    True         tenant        30h
+team-b   team-b      https://172.16.0.2:6443/clusters/root:team-b   small   True     True    True         tenant        30h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Copies kcp's current kubeconfig into the Secret Crossplane uses
+./platform/kcp/connect-crossplane.sh
+secret/kcp-admin-kubeconfig configured
+clusterproviderconfig.kubernetes.m.crossplane.io/kcp unchanged
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: both kcp-workspace Objects SYNCED True
+kubectl -n platform-system get objects.kubernetes.m.crossplane.io
+NAME                   KIND        PROVIDERCONFIG   SYNCED   READY   AGE
+kcp-workspace-team-a   Workspace   kcp              True     True    24h
+kcp-workspace-team-b   Workspace   kcp              True     True    24h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ crossplane resource trace tenant/team-a
+NAME                                                  SYNCED   READY   STATUS
+Tenant/team-a                                         True     True    Available
+├─ SecretStore/openbao (team-a)                       -        True    Valid: store validated
+├─ Object/kcp-workspace-team-a (platform-system)      True     True    Available
+├─ NetworkPolicy/allow-platform-operators (team-a)    -        -       
+├─ NetworkPolicy/default-deny-cross-tenant (team-a)   -        -       
+├─ RoleBinding/tenant-admin (team-a)                  -        -       
+├─ LimitRange/tenant-defaults (team-a)                -        -       
+├─ Namespace/team-a                                   -        -       
+├─ ResourceQuota/tenant-quota (team-a)                -        -       
+└─ ServiceAccount/secrets-reader (team-a)             -        -
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # kubectl -n team-a get resourcequota tenant-quota
+NAME           REQUEST                                                             LIMIT   AGE
+tenant-quota   pods: 6/10, requests.cpu: 905m/2, requests.memory: 2125336257/2Gi           31h
+
+ibtisam-iq@laptop crossplane-self-service-platform % git add examples/tenants.yaml
+ibtisam-iq@laptop crossplane-self-service-platform % git commit -m "feat(examples): team-a moves to medium size"
+[main baae726] feat(examples): team-a moves to medium size
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+ibtisam-iq@laptop crossplane-self-service-platform % git push                                                   
+Enumerating objects: 7, done.
+Counting objects: 100% (7/7), done.
+Delta compression using up to 10 threads
+Compressing objects: 100% (4/4), done.
+Writing objects: 100% (4/4), 415 bytes | 415.00 KiB/s, done.
+Total 4 (delta 2), reused 0 (delta 0), pack-reused 0 (from 0)
+remote: Resolving deltas: 100% (2/2), completed with 2 local objects.
+To https://github.com/ibtisam-iq/crossplane-self-service-platform.git
+   b4917aa..baae726  main -> main
+ibtisam-iq@laptop crossplane-self-service-platform % 
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Argo CD checks Git about every 3 minutes; wait, then expect requests.memory ...Gi/4Gi
+kubectl -n team-a get resourcequota tenant-quota
+NAME           REQUEST                                                             LIMIT   AGE
+tenant-quota   pods: 6/20, requests.cpu: 905m/4, requests.memory: 2125336257/4Gi           31h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: 2/2, UP-TO-DATE 2. The stuck rollout continues on its own once the quota allows it
+kubectl -n team-a get deploy inventory
+NAME        READY   UP-TO-DATE   AVAILABLE   AGE
+inventory   2/2     0            2           27h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: both Synced and Healthy
+kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Degraded
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./demo/rotate.sh 
+wrote tenants/team-a/orders (new password, 23:38:26 UTC)
+t+0s  Secret updated by ESO
+t+0s  Reloader started a rollout
+t+6s  rollout complete, all pods ready
+new password login: 1
+old password login: command terminated with exit code 2
+probe: 90 requests, 0 failed
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Healthy
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: Client Version: v2.5.0
+crossplane version --client
+Client Version: v2.5.0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The first object in tenants.yaml (team-a's Tenant), saved alone for render
+awk 'BEGIN{RS="---"} NR==1' examples/tenants.yaml > /tmp/tenant.yaml
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Tenant. Expected: YAML of the composed objects, ending without an error
+crossplane composition render /tmp/tenant.yaml apis/tenant/composition.yaml platform/crossplane/functions.yaml --xrd=apis/tenant/xrd.yaml | tail -5
+    blockOwnerDeletion: true
+    controller: true
+    kind: Tenant
+    name: team-a
+    uid: f010c888-a986-5d16-b84b-00cf4bb3a3d4
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Postgres. Expected: YAML, no error
+crossplane composition render examples/team-a/orders-db.yaml apis/postgres/composition.yaml platform/crossplane/functions.yaml --xrd=apis/postgres/xrd.yaml | tail -5
+        username: '{{ .username }}'
+      metadata:
+        labels:
+          cnpg.io/reload: "true"
+      type: kubernetes.io/basic-auth
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # VirtualMachine. Expected: one line with image: quay.io/kubevirt/cirros-container-disk-demo
+crossplane composition render examples/team-a/vm.yaml apis/virtualmachine/composition.yaml platform/crossplane/functions.yaml --xrd=apis/virtualmachine/xrd.yaml | grep 'image: quay.io/kubevirt/cirros-container-disk-demo'
+          image: quay.io/kubevirt/cirros-container-disk-demo:v1.10.0
+
+ibtisam@dev-machine:~/projects/project-9-reference $

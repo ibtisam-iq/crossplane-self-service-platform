@@ -1,0 +1,285 @@
+# Stage 9 of 12: kcp workspaces
+#
+# Done:            Started kcp, connected Crossplane to it, added a workspace to every Tenant,
+#                  published the Postgres API to team-a only.
+# Result:          Both workspaces Ready. team-a sees the Postgres API in kcp, team-b does not. A
+#                  request made in kcp is stored, not fulfilled.
+# Troubleshooting: I-08, the workspace URL of team-a stayed empty at first; it filled in after a
+#                  later reconcile.
+# Previous:        Stage 8, the VirtualMachine API.
+# Next:            Stage 10, GitOps with Argo CD.
+#
+# I-xx entries: docs/troubleshooting.md
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~ $ # Is a kcp process running? Expected: kcp not running
+pgrep -x kcp || echo "kcp not running"
+kcp not running
+
+ibtisam@dev-machine:~ $ # Is there kcp data from an earlier run? Expected: no kcp data yet
+ls ~/kcp-data 2>/dev/null || echo "no kcp data yet"
+no kcp data yet
+
+ibtisam@dev-machine:~ $ # Is the kcp program installed? Expected: not installed
+command -v kcp || echo "not installed"
+not installed
+
+ibtisam@dev-machine:~ $ # The script installs kcp into /usr/local/bin. Expected: not-writable as ibtisam (same as virtctl in Stage 8)
+[ -w /usr/local/bin ] && echo writable || echo not-writable
+not-writable
+
+ibtisam@dev-machine:~ $ # Downloads the kcp v0.34.1 archive (as you, into /tmp)
+curl -fsSLo /tmp/kcp.tgz "https://github.com/kcp-dev/kcp/releases/download/v0.34.1/kcp_0.34.1_linux_amd64.tar.gz"
+
+ibtisam@dev-machine:~ $ # Unpacks only bin/kcp into /usr/local, as root because that folder is root's
+sudo tar xzf /tmp/kcp.tgz -C /usr/local bin/kcp
+
+ibtisam@dev-machine:~ $ # Expected: /usr/local/bin/kcp
+command -v kcp
+/usr/local/bin/kcp
+
+ibtisam@dev-machine:~ $ # Lets you run the kcp scripts directly
+chmod +x platform/kcp/*.sh
+chmod: cannot access 'platform/kcp/*.sh': No such file or directory
+
+ibtisam@dev-machine:~ $ cd projects/project-9-reference/
+
+ibtisam@dev-machine:~/projects/project-9-reference $ chmod +x platform/kcp/*.sh
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Starts kcp and waits until it is ready (up to a minute or two). Expected last line: kcp is ready. Server: https://...:6443
+./platform/kcp/start-kcp.sh
+kcp is ready. Server: https://172.16.0.2:6443
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # A short name for kcp's kubeconfig, used in every kcp command below (prints nothing)
+export KCP=~/kcp-data/admin.kubeconfig
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The kcp process. Expected: one line with a PID and "kcp start ..."
+pgrep -a kcp
+277790 /bin/bash ./platform/kcp/start-kcp.sh
+277793 kcp start --root-directory /home/ibtisam/kcp-data
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: admin.kubeconfig, kcp.log, and kcp's own storage folders
+ls ~/kcp-data
+admin.kubeconfig  apiserver.crt  apiserver.key  etcd-server  kcp.log  sa.key
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # kcp's own kinds for workspaces. Expected: a line for workspaces
+KUBECONFIG=$KCP kubectl api-resources --api-group=tenancy.kcp.io
+NAME                                    SHORTNAMES   APIVERSION                NAMESPACED   KIND
+workspaceauthenticationconfigurations                tenancy.kcp.io/v1alpha1   false        WorkspaceAuthenticationConfiguration
+workspaces                              ws           tenancy.kcp.io/v1alpha1   false        Workspace
+workspacetypes                                       tenancy.kcp.io/v1alpha1   false        WorkspaceType
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Counts the pods and deployments kinds in kcp. Expected: 0, kcp has neither
+KUBECONFIG=$KCP kubectl api-resources | grep -cE '^pods |^deployments '
+0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Memory kcp uses, in KB. Test run: about 450 to 640 MB
+ps -o rss=,comm= -C kcp
+504460 kcp
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Workspaces so far. Expected: No resources found
+KUBECONFIG=$KCP kubectl get workspaces
+No resources found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ k get no
+NAME                     STATUS   ROLES           AGE   VERSION
+platform-control-plane   Ready    control-plane   26h   v1.37.0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # kcp's base address, read from its kubeconfig (prints nothing)
+BASE=$(KUBECONFIG=$KCP kubectl config view -o jsonpath='{.clusters[?(@.name=="root")].cluster.server}'); BASE=${BASE%/clusters/root}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The prefix for workspace URLs (prints nothing)
+S=$BASE/clusters
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: something like https://172.16.0.2:6443/clusters
+echo $S
+https://172.16.0.2:6443/clusters
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Crossplane's address book for provider-kubernetes. Expected: only in-cluster
+kubectl get clusterproviderconfigs.kubernetes.m.crossplane.io
+NAME         AGE
+in-cluster   12h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The key the script will create. Expected: Error from server (NotFound)
+kubectl -n crossplane-system get secret kcp-admin-kubeconfig
+Error from server (NotFound): secrets "kcp-admin-kubeconfig" not found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Asks kcp's /readyz from inside team-a. Expected: 200
+kubectl -n team-a exec deploy/debugbox -- curl -sk -m 4 -o /dev/null -w '%{http_code}\n' $BASE/readyz
+200
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Creates the Secret and the kcp ClusterProviderConfig
+./platform/kcp/connect-crossplane.sh
+secret/kcp-admin-kubeconfig created
+clusterproviderconfig.kubernetes.m.crossplane.io/kcp created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: in-cluster AND kcp
+kubectl get clusterproviderconfigs.kubernetes.m.crossplane.io
+NAME         AGE
+in-cluster   12h
+kcp          18s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: the Secret, with 1 data key
+kubectl -n crossplane-system get secret kcp-admin-kubeconfig
+NAME                   TYPE     DATA   AGE
+kcp-admin-kubeconfig   Opaque   1      46s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Revisions of the Tenant recipe. Note the highest REVISION number: one more appears after this step
+kubectl get compositionrevisions -l crossplane.io/composition-name=tenant
+NAME             REVISION   XR-KIND   XR-APIVERSION                      AGE
+tenant-d745ccb   1          Tenant    platform.ibtisam-iq.com/v1alpha1   6h45m
+tenant-eb0ae86   2          Tenant    platform.ibtisam-iq.com/v1alpha1   6h35m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Is resource 9 in your file? Expected: 0 (you removed it in Stage 5, I-04)
+grep -c kcp-workspace apis/tenant/composition.yaml
+0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Workspaces in kcp. Expected: No resources found
+KUBECONFIG=$KCP kubectl get workspaces
+No resources found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # provider-kubernetes Objects anywhere. Expected: No resources found
+kubectl get objects.kubernetes.m.crossplane.io -A
+No resources found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The KCP-WORKSPACE column. Expected: empty for both tenants
+kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE   SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a                      small   True     True    True         tenant        6h46m
+team-b   team-b                      small   True     True    True         tenant        6h46m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ls /tmp/composition-full.yaml
+ls: cannot access '/tmp/composition-full.yaml': No such file or directory
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: more than 0 now
+grep -c kcp-workspace apis/tenant/composition.yaml
+2
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Applies the changed recipe
+kubectl apply -f apis/tenant/composition.yaml
+composition.apiextensions.crossplane.io/tenant configured
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Gives Crossplane time to create both workspaces
+sleep 40
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: a URL in KCP-WORKSPACE for both, READY True
+kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE                                  SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a                                                     small   True     True    True         tenant        6h57m
+team-b   team-b      https://172.16.0.2:6443/clusters/root:team-b   small   True     True    True         tenant        6h57m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: one more revision than before, the newest at the top
+kubectl get compositionrevisions -l crossplane.io/composition-name=tenant
+NAME             REVISION   XR-KIND   XR-APIVERSION                      AGE
+tenant-d745ccb   3          Tenant    platform.ibtisam-iq.com/v1alpha1   6h58m
+tenant-eb0ae86   2          Tenant    platform.ibtisam-iq.com/v1alpha1   6h47m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE                                  SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a                                                     small   True     True    True         tenant        6h58m
+team-b   team-b      https://172.16.0.2:6443/clusters/root:team-b   small   True     True    True         tenant        6h58m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: kcp-workspace-team-a and kcp-workspace-team-b in platform-system, SYNCED and READY True
+kubectl get objects.kubernetes.m.crossplane.io -A
+NAMESPACE         NAME                   KIND        PROVIDERCONFIG   SYNCED   READY   AGE
+platform-system   kcp-workspace-team-a   Workspace   kcp              True     True    5m4s
+platform-system   kcp-workspace-team-b   Workspace   kcp              True     True    5m4s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: one more revision than before, the newest at the top
+kubectl get compositionrevisions -l crossplane.io/composition-name=tenant
+NAME             REVISION   XR-KIND   XR-APIVERSION                      AGE
+tenant-d745ccb   3          Tenant    platform.ibtisam-iq.com/v1alpha1   6h59m
+tenant-eb0ae86   2          Tenant    platform.ibtisam-iq.com/v1alpha1   6h49m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The workspaces, seen from kcp's side. Expected: team-a and team-b, PHASE Ready
+KUBECONFIG=$KCP kubectl get workspaces
+NAME     TYPE           REGION   PHASE   URL                                            AGE
+team-a   organization            Ready   https://172.16.0.2:6443/clusters/root:team-a   6m1s
+team-b   organization            Ready   https://172.16.0.2:6443/clusters/root:team-b   6m1s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # team-a's tree. Expected: 9 children now, the last an Object kcp-workspace-team-a
+crossplane resource trace tenant/team-a
+NAME                                                  SYNCED   READY   STATUS
+Tenant/team-a                                         True     True    Available
+├─ SecretStore/openbao (team-a)                       -        True    Valid: store validated
+├─ Object/kcp-workspace-team-a (platform-system)      True     True    Available
+├─ NetworkPolicy/allow-platform-operators (team-a)    -        -       
+├─ NetworkPolicy/default-deny-cross-tenant (team-a)   -        -       
+├─ RoleBinding/tenant-admin (team-a)                  -        -       
+├─ LimitRange/tenant-defaults (team-a)                -        -       
+├─ Namespace/team-a                                   -        -       
+├─ ResourceQuota/tenant-quota (team-a)                -        -       
+└─ ServiceAccount/secrets-reader (team-a)             -        -       
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Kinds in our group inside team-a's workspace. Expected: only the header line, no postgres
+KUBECONFIG=$KCP kubectl --server=$S/root:team-a api-resources --api-group=platform.ibtisam-iq.com
+NAME   SHORTNAMES   APIVERSION   NAMESPACED   KIND
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: Error from server (NotFound): workspaces "producers" not found
+KUBECONFIG=$KCP kubectl get workspace producers
+Error from server (NotFound): workspaces.tenancy.kcp.io "producers" not found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Publishes Postgres and binds it into team-a. Expected: condition met, then a postgres row
+./platform/kcp/publish-api.sh team-a
+workspace.tenancy.kcp.io/producers created
+workspace.tenancy.kcp.io/producers condition met
+apiresourceschema.apis.kcp.io/v1.postgres.platform.ibtisam-iq.com created
+apiexport.apis.kcp.io/platform.ibtisam-iq.com created
+apibinding.apis.kcp.io/platform created
+apibinding.apis.kcp.io/platform condition met
+NAME       SHORTNAMES   APIVERSION                         NAMESPACED   KIND
+postgres                platform.ibtisam-iq.com/v1alpha1   true         Postgres
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # A Postgres order for kcp (prints nothing)
+printf 'apiVersion: platform.ibtisam-iq.com/v1alpha1\nkind: Postgres\nmetadata: {name: orders, namespace: default}\nspec: {parameters: {size: small}}\n' > /tmp/kcp-postgres.yaml
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Creates it in team-a's workspace. Expected: postgres.platform.ibtisam-iq.com/orders created
+KUBECONFIG=$KCP kubectl --server=$S/root:team-a apply -f /tmp/kcp-postgres.yaml
+postgres.platform.ibtisam-iq.com/orders created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: orders in namespace default
+KUBECONFIG=$KCP kubectl --server=$S/root:team-a get postgres -A
+NAMESPACE   NAME     AGE
+default     orders   19s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # team-a now serves Postgres. Expected: a postgres row
+KUBECONFIG=$KCP kubectl --server=$S/root:team-a api-resources --api-group=platform.ibtisam-iq.com
+NAME       SHORTNAMES   APIVERSION                         NAMESPACED   KIND
+postgres                platform.ibtisam-iq.com/v1alpha1   true         Postgres
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The subscription. Expected: platform
+KUBECONFIG=$KCP kubectl --server=$S/root:team-a get apibindings
+NAME                    AGE     READY
+platform                109s    True
+tenancy.kcp.io-9gqjh    9m37s   True
+topology.kcp.io-4vkcz   9m37s   True
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # team-b did not subscribe. Expected: only the header line
+KUBECONFIG=$KCP kubectl --server=$S/root:team-b api-resources --api-group=platform.ibtisam-iq.com
+NAME   SHORTNAMES   APIVERSION   NAMESPACED   KIND
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Nothing reached your cluster: no new Postgres or CNPG Cluster for this order. Expected: only orders from Stage 6
+kubectl -n team-a get clusters.postgresql.cnpg.io
+NAME     AGE     INSTANCES   READY   STATUS                     PRIMARY
+orders   3h28m   1           1       Cluster in healthy state   orders-1
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Does the Object hold the URL? Expected: the team-a URL
+kubectl -n platform-system get object.kubernetes.m.crossplane.io kcp-workspace-team-a -o jsonpath='{.status.atProvider.manifest.spec.URL}{"\n"}'
+https://172.16.0.2:6443/clusters/root:team-a
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Does the Tenant hold it? Empty means the copy-back has not happened
+kubectl get tenant team-a -o jsonpath='{.status.workspaceURL}{"\n"}'
+https://172.16.0.2:6443/clusters/root:team-a
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Asks Crossplane to reconcile team-a now, by touching an annotation (changes nothing else)
+kubectl annotate tenant team-a debug/poke="$(date +%s)" --overwrite
+tenant.platform.ibtisam-iq.com/team-a annotated
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # After about 20 seconds. Expected if timing was the cause: the URL in KCP-WORKSPACE
+kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE                                  SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a      https://172.16.0.2:6443/clusters/root:team-a   small   True     True    True         tenant        7h12m
+team-b   team-b      https://172.16.0.2:6443/clusters/root:team-b   small   True     True    True         tenant        7h12m
+

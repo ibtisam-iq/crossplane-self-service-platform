@@ -1,0 +1,104 @@
+# Stage 2 of 12: Crossplane core
+#
+# Done:            Installed Crossplane 2.5.0 with Helm and the crossplane CLI.
+# Result:          Both Crossplane pods Running, its CRDs registered, client and server both v2.5.0.
+# Troubleshooting: None.
+# Previous:        Stage 1, the cluster.
+# Next:            Stage 3, providers and the first operator.
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # helm repo add crossplane-stable https://charts.crossplane.io/stable
+helm repo update
+helm upgrade -i crossplane crossplane-stable/crossplane --version 2.5.0 \
+  -n crossplane-system --create-namespace --set metrics.enabled=true --wait --timeout 10m
+kubectl get pods -n crossplane-system
+"crossplane-stable" has been added to your repositories
+Hang tight while we grab the latest from your chart repositories...
+...Successfully got an update from the "crossplane-stable" chart repository
+Update Complete. ⎈Happy Helming!⎈
+Release "crossplane" does not exist. Installing it now.
+NAME: crossplane
+LAST DEPLOYED: Sat Dec 19 20:52:49 2026
+NAMESPACE: crossplane-system
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+NOTES:
+Release: crossplane
+
+Chart Name: crossplane
+Chart Description: Crossplane is an open source Kubernetes add-on that enables platform teams to assemble infrastructure from multiple vendors, and expose higher level self-service APIs for application teams to consume.
+Chart Version: 2.5.0
+Chart Application Version: 2.5.0
+
+Kube Version: v1.37.0
+NAME                                       READY   STATUS    RESTARTS   AGE
+crossplane-7c5bdcf478-lpt8p                1/1     Running   0          13s
+crossplane-rbac-manager-698d77b96b-7nksf   1/1     Running   0          13s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get pods -n crossplane-system
+kubectl get crds | grep crossplane.io | head -20
+NAME                                       READY   STATUS    RESTARTS   AGE
+crossplane-7c5bdcf478-lpt8p                1/1     Running   0          44m
+crossplane-rbac-manager-698d77b96b-7nksf   1/1     Running   0          44m
+clusterusages.protection.crossplane.io                          Cluster      v1beta1(storage)            2026-12-19T20:52:55Z
+compositeresourcedefinitions.apiextensions.crossplane.io        Cluster      v1(storage),v2              2026-12-19T20:52:55Z
+compositionrevisions.apiextensions.crossplane.io                Cluster      v1(storage)                 2026-12-19T20:52:55Z
+compositions.apiextensions.crossplane.io                        Cluster      v1(storage)                 2026-12-19T20:52:55Z
+configurationrevisions.pkg.crossplane.io                        Cluster      v1(storage)                 2026-12-19T20:52:55Z
+configurations.pkg.crossplane.io                                Cluster      v1(storage)                 2026-12-19T20:52:55Z
+cronoperations.ops.crossplane.io                                Cluster      v1alpha1(storage)           2026-12-19T20:52:55Z
+deploymentruntimeconfigs.pkg.crossplane.io                      Cluster      v1beta1(storage)            2026-12-19T20:52:55Z
+environmentconfigs.apiextensions.crossplane.io                  Cluster      v1beta1(storage)            2026-12-19T20:52:55Z
+functionrevisions.pkg.crossplane.io                             Cluster      v1(storage),v1beta1         2026-12-19T20:52:55Z
+functions.pkg.crossplane.io                                     Cluster      v1(storage),v1beta1         2026-12-19T20:52:55Z
+imageconfigs.pkg.crossplane.io                                  Cluster      v1beta1(storage)            2026-12-19T20:52:55Z
+locks.pkg.crossplane.io                                         Cluster      v1beta1(storage)            2026-12-19T20:52:55Z
+managedresourceactivationpolicies.apiextensions.crossplane.io   Cluster      v1alpha1(storage)           2026-12-19T20:52:55Z
+managedresourcedefinitions.apiextensions.crossplane.io          Cluster      v1alpha1(storage)           2026-12-19T20:52:55Z
+operations.ops.crossplane.io                                    Cluster      v1alpha1(storage)           2026-12-19T20:52:55Z
+providerrevisions.pkg.crossplane.io                             Cluster      v1(storage)                 2026-12-19T20:52:55Z
+providers.pkg.crossplane.io                                     Cluster      v1(storage)                 2026-12-19T20:52:55Z
+usages.apiextensions.crossplane.io                              Cluster      v1alpha1(storage),v1beta1   2026-12-19T20:52:55Z
+usages.protection.crossplane.io                                 Namespaced   v1beta1(storage)            2026-12-19T20:52:55Z
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get deploy -n crossplane-system
+NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
+crossplane                1/1     1            1           52m
+crossplane-rbac-manager   1/1     1            1           52m
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # curl -fsSL https://raw.githubusercontent.com/crossplane/crossplane/main/install.sh | XP_VERSION=v2.5.0 sh
+mv crossplane /usr/local/bin/
+crossplane version
+crossplane --help | sed -n '/Commands:/,/Flags/p'
+crossplane CLI downloaded successfully! Run the following commands to finish installing it:
+
+sudo mv crossplane /usr/local/bin
+crossplane --help
+
+Visit https://crossplane.io to get started. 🚀
+Have a nice day! 👋
+Client Version: v2.5.0
+Server Version: v2.5.0
+Commands:
+  cluster        [BETA] Inspect a Crossplane cluster.
+  composition    Work with Crossplane Compositions.
+  config         View and update the crossplane CLI configuration file.
+  dependency     [BETA] Manage dependencies of control plane Projects.
+  function       [BETA] Work with functions in control plane Projects.
+  project        [BETA] Work with control plane Projects.
+  resource       [BETA] Work with Crossplane resources.
+  version        Print the client and server version information for the current context.
+  xpkg           Work with Crossplane packages.
+  xrd            [BETA] Work with Crossplane Composite Resource Definitions (XRDs).
+  completions    Get shell (bash/zsh/fish) completions. You can source this command to get completions for the login shell. Example: 'source <(crossplane completions)'
+
+Run "crossplane <command> --help" for more information on a command.
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # 
+
+---
+

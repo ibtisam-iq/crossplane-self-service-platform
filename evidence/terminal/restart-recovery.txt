@@ -1,0 +1,138 @@
+# Between Stage 5 and Stage 6: recovery after a VM restart
+#
+# Done:            Restored the kubeconfig, found the OpenBao data gone, re-ran setup.sh and
+#                  seed.sh.
+# Result:          Tenant policies, logins and passwords are back. The cluster itself survived the
+#                  restart.
+# Troubleshooting: I-05, OpenBao returned 403 because dev mode keeps its data in memory and tenants/
+#                  no longer existed.
+# Previous:        Stage 5, the Tenant API.
+# Next:            Stage 6, the Postgres API.
+#
+# I-xx entries: docs/troubleshooting.md
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~ $ k get po
+E1220 18:58:15.152323    2543 memcache.go:381] "Couldn't get current server API group list" err="Get \"http://localhost:8080/api?timeout=32s\": dial tcp 127.0.0.1:8080: connect: connection refused"
+E1220 18:58:15.152531    2543 memcache.go:381] "Couldn't get current server API group list" err="Get \"http://localhost:8080/api?timeout=32s\": dial tcp 127.0.0.1:8080: connect: connection refused"
+E1220 18:58:15.153813    2543 memcache.go:381] "Couldn't get current server API group list" err="Get \"http://localhost:8080/api?timeout=32s\": dial tcp 127.0.0.1:8080: connect: connection refused"
+E1220 18:58:15.153959    2543 memcache.go:381] "Couldn't get current server API group list" err="Get \"http://localhost:8080/api?timeout=32s\": dial tcp 127.0.0.1:8080: connect: connection refused"
+E1220 18:58:15.155178    2543 memcache.go:381] "Couldn't get current server API group list" err="Get \"http://localhost:8080/api?timeout=32s\": dial tcp 127.0.0.1:8080: connect: connection refused"
+The connection to the server localhost:8080 was refused - did you specify the right host or port?
+
+ibtisam@dev-machine:~ $ kind get clusters
+platform
+
+ibtisam@dev-machine:~ $ kind export kubeconfig --name platform
+Set kubectl context to "kind-platform"
+
+ibtisam@dev-machine:~ $ k get no
+NAME                     STATUS   ROLES           AGE   VERSION
+platform-control-plane   Ready    control-plane   22h   v1.37.0
+
+ibtisam@dev-machine:~ $ cd projects/project-9-reference/
+
+ibtisam@dev-machine:~/projects/project-9-reference $ TOKEN=$(kubectl -n platform-system get secret openbao-dev-values -o jsonpath='{.data.token}' | base64 -d)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ bao() { kubectl -n openbao exec -i openbao-0 -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN="$TOKEN" bao "$@"; }
+
+ibtisam@dev-machine:~/projects/project-9-reference $ bao kv list tenants/
+Error making API request.
+
+URL: GET http://127.0.0.1:8200/v1/sys/internal/ui/mounts/tenants
+Code: 403. Errors:
+
+* preflight capability check returned 403, please ensure client's policies grant access to path "tenants/"
+command terminated with exit code 2
+
+ibtisam@dev-machine:~/projects/project-9-reference $ sudo bao kv list tenants/
+sudo: bao: command not found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ chmod +x platform/openbao/seed.sh
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/openbao/seed.sh team-a orders
+Error making API request.
+
+URL: GET http://127.0.0.1:8200/v1/sys/internal/ui/mounts/tenants/team-a/orders
+Code: 403. Errors:
+
+* preflight capability check returned 403, please ensure client's policies grant access to path "tenants/team-a/orders/"
+command terminated with exit code 2
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Is the token still valid? Expected: exit=0
+bao token lookup >/dev/null; echo "exit=$?"
+exit=0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Which storage areas exist? Expected after a restart: tenants/ is missing
+bao secrets list
+Path          Type         Accessor              Description
+----          ----         --------              -----------
+cubbyhole/    cubbyhole    cubbyhole_01271651    per-token private secret storage
+identity/     identity     identity_591e17c7     identity store
+secret/       kv           kv_bdf74826           key/value secret storage
+sys/          system       system_7dd66265       system endpoints used for control, policy and debugging
+
+ibtisam@dev-machine:~/projects/project-9-reference $ chmod +x platform/openbao/setup.sh
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/openbao/setup.sh team-a team-b
+Success! Enabled the kv-v2 secrets engine at: tenants/
+Success! Enabled kubernetes auth method at: kubernetes/
+configured tenant team-a
+configured tenant team-b
+
+ibtisam@dev-machine:~/projects/project-9-reference $ bao secrets list
+Path          Type         Accessor              Description
+----          ----         --------              -----------
+cubbyhole/    cubbyhole    cubbyhole_01271651    per-token private secret storage
+identity/     identity     identity_591e17c7     identity store
+secret/       kv           kv_bdf74826           key/value secret storage
+sys/          system       system_7dd66265       system endpoints used for control, policy and debugging
+tenants/      kv           kv_ff9bfd76           n/a
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/openbao/seed.sh team-a orders
+wrote tenants/team-a/orders (new password, 19:31:13 UTC)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/openbao/seed.sh team-b orders
+wrote tenants/team-b/orders (new password, 19:32:52 UTC)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Two team folders now
+bao kv list tenants/
+Keys
+----
+team-a/
+team-b/
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Inside team-a's folder
+bao kv list tenants/team-a/
+Keys
+----
+orders
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The secret's history, without printing the password
+bao kv metadata get tenants/team-a/orders
+======== Metadata Path ========
+tenants/metadata/team-a/orders
+
+============ Metadata ============
+Key                         Value
+---                         -----
+cas_required                false
+created_time                2026-12-20T19:31:13.288362072Z
+current_metadata_version    0
+current_version             1
+custom_metadata             <nil>
+delete_version_after        0s
+max_versions                0
+metadata_cas_required       false
+oldest_version              0
+updated_time                2026-12-20T19:31:13.288362072Z
+
+====== Version 1 ======
+Key              Value
+---              -----
+created_time     2026-12-20T19:31:13.288362072Z
+deletion_time    n/a
+destroyed        false
+

@@ -1,0 +1,111 @@
+# Stage 1 of 12: Kubernetes cluster
+#
+# Done:            Checked the VM, raised the inotify limits, created a kind cluster, installed
+#                  Calico as the network plugin.
+# Result:          One node Ready on Kubernetes v1.37.0. No /dev/kvm on this VM, so Stage 8 runs its
+#                  VM under emulation.
+# Troubleshooting: None.
+# Previous:        None, this is the start.
+# Next:            Stage 2, Crossplane core.
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~ $ sudo -i
+
+root@dev-machine:~ # nproc; free -h; df -h /; uname -r
+ls -l /dev/kvm
+4
+               total        used        free      shared  buff/cache   available
+Mem:           9.8Gi       868Mi       8.7Gi       1.0Mi       477Mi       8.9Gi
+Swap:             0B          0B          0B
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root        99G  6.1G   88G   7% /
+6.1.194
+ls: cannot access '/dev/kvm': No such file or directory
+
+root@dev-machine:~ # cd /
+bin/                dev/                lib/                lost+found/         opt/                run/                srv/                usr/                
+bin.usr-is-merged/  etc/                lib.usr-is-merged/  media/              proc/               sbin/               sys/                var/                
+boot/               home/               lib64/              mnt/                root/               sbin.usr-is-merged/ tmp/                
+
+root@dev-machine:~ # cd /
+bin/                dev/                lib/                lost+found/         opt/                run/                srv/                usr/                
+bin.usr-is-merged/  etc/                lib.usr-is-merged/  media/              proc/               sbin/               sys/                var/                
+boot/               home/               lib64/              mnt/                root/               sbin.usr-is-merged/ tmp/                
+
+root@dev-machine:~ # cd /home/ibtisam/projects/project-9-reference
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
+fs.inotify.max_user_instances = 1024
+fs.inotify.max_user_watches = 1048576
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # curl -fsSLo /usr/local/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+chmod +x /usr/local/bin/kind
+kind create cluster --config bootstrap/kind.yaml --wait 0s
+Creating cluster "platform" ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️ 
+ ✓ Preparing nodes 📦  
+ ✓ Writing configuration 📜 
+ ✓ Starting control-plane 🕹️ 
+ ✓ Installing StorageClass 💾 
+Set kubectl context to "kind-platform"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-platform
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl apply --server-side -f https://raw.githubusercontent.com/projectcalico/calico/v3.31.3/manifests/calico.yaml
+kubectl -n kube-system rollout status ds/calico-node --timeout=300s
+kubectl wait --for=condition=Ready node --all --timeout=300s
+kubectl get nodes -o wide
+poddisruptionbudget.policy/calico-kube-controllers serverside-applied
+serviceaccount/calico-kube-controllers serverside-applied
+serviceaccount/calico-node serverside-applied
+serviceaccount/calico-cni-plugin serverside-applied
+configmap/calico-config serverside-applied
+customresourcedefinition.apiextensions.k8s.io/bgpconfigurations.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/bgpfilters.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/bgppeers.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/blockaffinities.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/caliconodestatuses.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterinformations.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/felixconfigurations.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/globalnetworkpolicies.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/globalnetworksets.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/hostendpoints.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/ipamblocks.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/ipamconfigs.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/ipamhandles.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/ippools.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/ipreservations.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kubecontrollersconfigurations.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/networkpolicies.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/networksets.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/stagedglobalnetworkpolicies.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/stagedkubernetesnetworkpolicies.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/stagednetworkpolicies.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/tiers.crd.projectcalico.org serverside-applied
+customresourcedefinition.apiextensions.k8s.io/adminnetworkpolicies.policy.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/baselineadminnetworkpolicies.policy.networking.k8s.io serverside-applied
+clusterrole.rbac.authorization.k8s.io/calico-kube-controllers serverside-applied
+clusterrole.rbac.authorization.k8s.io/calico-node serverside-applied
+clusterrole.rbac.authorization.k8s.io/calico-cni-plugin serverside-applied
+clusterrole.rbac.authorization.k8s.io/calico-tier-getter serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/calico-kube-controllers serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/calico-node serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/calico-cni-plugin serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/calico-tier-getter serverside-applied
+daemonset.apps/calico-node serverside-applied
+deployment.apps/calico-kube-controllers serverside-applied
+Waiting for daemon set "calico-node" rollout to finish: 0 of 1 updated pods are available...
+daemon set "calico-node" successfully rolled out
+node/platform-control-plane condition met
+NAME                     STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION    CONTAINER-RUNTIME
+platform-control-plane   Ready    control-plane   64s   v1.37.0   172.18.0.2    <none>        Debian GNU/Linux 13 (trixie)   6.1.194 (amd64)   containerd://2.3.4
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # 
+
+---
+

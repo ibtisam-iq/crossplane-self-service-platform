@@ -1,0 +1,323 @@
+# Stage 3 of 12: Providers, and the first operator installed by Crossplane
+#
+# Done:            Installed provider-helm, provider-kubernetes and two functions, then
+#                  CloudNativePG as a Crossplane Release. Deleted the operator Deployment by hand to
+#                  test drift.
+# Result:          Release SYNCED and READY. A deleted Deployment is not restored: provider-helm
+#                  compares the Helm release, not the objects inside the chart.
+# Troubleshooting: I-01, kubectl delete was missing the resource name. I-02, deleted Deployment did
+#                  not come back. I-03, helm rollback conflicted with provider-helm; fixed by
+#                  deleting and re-applying the Release.
+# Previous:        Stage 2, Crossplane core.
+# Next:            Stage 4, OpenBao and secret delivery.
+#
+# I-xx entries: docs/troubleshooting.md
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl apply -f platform/crossplane/packages.yaml
+sleep 50; kubectl get providers,functions
+deploymentruntimeconfig.pkg.crossplane.io/provider-kubernetes created
+provider.pkg.crossplane.io/provider-kubernetes created
+deploymentruntimeconfig.pkg.crossplane.io/provider-helm created
+provider.pkg.crossplane.io/provider-helm created
+function.pkg.crossplane.io/function-patch-and-transform created
+function.pkg.crossplane.io/function-auto-ready created
+NAME                                             INSTALLED   HEALTHY   PACKAGE                                                            AGE
+provider.pkg.crossplane.io/provider-helm         True        True      xpkg.crossplane.io/crossplane-contrib/provider-helm:v1.6.0         50s
+provider.pkg.crossplane.io/provider-kubernetes   True        True      xpkg.crossplane.io/crossplane-contrib/provider-kubernetes:v1.5.0   50s
+
+NAME                                                      INSTALLED   HEALTHY   PACKAGE                                                                      AGE
+function.pkg.crossplane.io/function-auto-ready            True        True      xpkg.crossplane.io/crossplane-contrib/function-auto-ready:v0.7.5             50s
+function.pkg.crossplane.io/function-patch-and-transform   True        True      xpkg.crossplane.io/crossplane-contrib/function-patch-and-transform:v0.11.3   50s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get providers
+kubectl get deploy -n crossplane-system
+kubectl get crds | grep -E 'helm.m.crossplane|kubernetes.m.crossplane'
+NAME                  INSTALLED   HEALTHY   PACKAGE                                                            AGE
+provider-helm         True        True      xpkg.crossplane.io/crossplane-contrib/provider-helm:v1.6.0         116s
+provider-kubernetes   True        True      xpkg.crossplane.io/crossplane-contrib/provider-kubernetes:v1.5.0   116s
+NAME                                        READY   UP-TO-DATE   AVAILABLE   AGE
+crossplane                                  1/1     1            1           13h
+crossplane-rbac-manager                     1/1     1            1           13h
+function-auto-ready-40d7657e7137            1/1     1            1           113s
+function-patch-and-transform-c30cd5834096   1/1     1            1           112s
+provider-helm-89e6cd75afc5                  1/1     1            1           112s
+provider-kubernetes-0c8c6f65a97f            1/1     1            1           112s
+clusterproviderconfigs.helm.m.crossplane.io                     Cluster      v1beta1(storage)             2026-12-20T10:12:44Z
+clusterproviderconfigs.kubernetes.m.crossplane.io               Cluster      v1alpha1(storage)            2026-12-20T10:12:44Z
+objects.kubernetes.m.crossplane.io                              Namespaced   v1alpha1(storage)            2026-12-20T10:12:44Z
+observedobjectcollections.kubernetes.m.crossplane.io            Namespaced   v1alpha1(storage)            2026-12-20T10:12:44Z
+providerconfigs.helm.m.crossplane.io                            Namespaced   v1beta1(storage)             2026-12-20T10:12:44Z
+providerconfigs.kubernetes.m.crossplane.io                      Namespaced   v1alpha1(storage)            2026-12-20T10:12:44Z
+providerconfigusages.helm.m.crossplane.io                       Namespaced   v1beta1(storage)             2026-12-20T10:12:44Z
+providerconfigusages.kubernetes.m.crossplane.io                 Namespaced   v1alpha1(storage)            2026-12-20T10:12:44Z
+releases.helm.m.crossplane.io                                   Namespaced   v1beta1(storage)             2026-12-20T10:12:45Z
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get crd -o custom-columns=NAME:.metadata.name,SCOPE:.spec.scope | grep -E 'kubernetes.m.crossplane|helm.m.crossplane'
+clusterproviderconfigs.helm.m.crossplane.io                     Cluster
+clusterproviderconfigs.kubernetes.m.crossplane.io               Cluster
+objects.kubernetes.m.crossplane.io                              Namespaced
+observedobjectcollections.kubernetes.m.crossplane.io            Namespaced
+providerconfigs.helm.m.crossplane.io                            Namespaced
+providerconfigs.kubernetes.m.crossplane.io                      Namespaced
+providerconfigusages.helm.m.crossplane.io                       Namespaced
+providerconfigusages.kubernetes.m.crossplane.io                 Namespaced
+releases.helm.m.crossplane.io                                   Namespaced
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get providers,functions
+kubectl get deploy -n crossplane-system
+kubectl get sa -n crossplane-system
+kubectl get deploymentruntimeconfigs
+NAME                                             INSTALLED   HEALTHY   PACKAGE                                                            AGE
+provider.pkg.crossplane.io/provider-helm         True        True      xpkg.crossplane.io/crossplane-contrib/provider-helm:v1.6.0         19m
+provider.pkg.crossplane.io/provider-kubernetes   True        True      xpkg.crossplane.io/crossplane-contrib/provider-kubernetes:v1.5.0   19m
+
+NAME                                                      INSTALLED   HEALTHY   PACKAGE                                                                      AGE
+function.pkg.crossplane.io/function-auto-ready            True        True      xpkg.crossplane.io/crossplane-contrib/function-auto-ready:v0.7.5             19m
+function.pkg.crossplane.io/function-patch-and-transform   True        True      xpkg.crossplane.io/crossplane-contrib/function-patch-and-transform:v0.11.3   19m
+NAME                                        READY   UP-TO-DATE   AVAILABLE   AGE
+crossplane                                  1/1     1            1           13h
+crossplane-rbac-manager                     1/1     1            1           13h
+function-auto-ready-40d7657e7137            1/1     1            1           19m
+function-patch-and-transform-c30cd5834096   1/1     1            1           19m
+provider-helm-89e6cd75afc5                  1/1     1            1           19m
+provider-kubernetes-0c8c6f65a97f            1/1     1            1           19m
+NAME                                        AGE
+crossplane                                  13h
+default                                     13h
+function-auto-ready-40d7657e7137            19m
+function-patch-and-transform-c30cd5834096   19m
+provider-helm                               19m
+provider-kubernetes                         19m
+rbac-manager                                13h
+NAME                  AGE
+default               13h
+provider-helm         19m
+provider-kubernetes   19m
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get clusterrolebinding | grep provider-       # nothing
+kubectl get clusterproviderconfigs.helm.m.crossplane.io,clusterproviderconfigs.kubernetes.m.crossplane.io   # No resources found
+kubectl auth can-i create deployments -A --as=system:serviceaccount:crossplane-system:provider-helm   # no
+crossplane:provider:provider-helm-89e6cd75afc5:system                   ClusterRole/crossplane:provider:provider-helm-89e6cd75afc5:system                   22m
+crossplane:provider:provider-kubernetes-0c8c6f65a97f:system             ClusterRole/crossplane:provider:provider-kubernetes-0c8c6f65a97f:system             22m
+No resources found
+no
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl apply -f platform/crossplane/provider-configs.yaml
+clusterrolebinding.rbac.authorization.k8s.io/provider-kubernetes-admin created
+clusterrolebinding.rbac.authorization.k8s.io/provider-helm-admin created
+clusterproviderconfig.kubernetes.m.crossplane.io/in-cluster created
+clusterproviderconfig.helm.m.crossplane.io/in-cluster created
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get clusterrolebinding provider-helm-admin provider-kubernetes-admin -o wide
+kubectl get clusterproviderconfigs.helm.m.crossplane.io,clusterproviderconfigs.kubernetes.m.crossplane.io
+kubectl auth can-i create deployments -A --as=system:serviceaccount:crossplane-system:provider-helm   # yes
+NAME                        ROLE                        AGE   USERS   GROUPS   SERVICEACCOUNTS
+provider-helm-admin         ClusterRole/cluster-admin   40s                    crossplane-system/provider-helm
+provider-kubernetes-admin   ClusterRole/cluster-admin   40s                    crossplane-system/provider-kubernetes
+NAME                                                    AGE
+clusterproviderconfig.helm.m.crossplane.io/in-cluster   40s
+
+NAME                                                          AGE
+clusterproviderconfig.kubernetes.m.crossplane.io/in-cluster   40s
+yes
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get release.helm.m.crossplane.io -A    # No resources found
+kubectl get ns cnpg-system                     # NotFound
+helm list -A                                   # only crossplane
+kubectl get crds | grep -c cnpg.io             # 0
+No resources found
+Error from server (NotFound): namespaces "cnpg-system" not found
+NAME            NAMESPACE               REVISION        UPDATED                                 STATUS          CHART                   APP VERSION
+crossplane      crossplane-system       1               2026-12-19 20:52:49.762070982 +0000 UTC deployed        crossplane-2.5.0        2.5.0      
+0
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl apply -f platform/operators/cnpg-release.yaml
+sleep 50; kubectl get release.helm.m.crossplane.io -A
+kubectl get pods -n cnpg-system
+namespace/platform-system created
+release.helm.m.crossplane.io/cloudnative-pg created
+NAMESPACE         NAME             CHART            VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg   cloudnative-pg   0.30.0    True     True    deployed   1          Install complete   50s
+NAME                              READY   STATUS    RESTARTS   AGE
+cloudnative-pg-86f6879dbf-rqm7n   1/1     Running   0          49s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get deploy -n cnpg-system 
+NAME             READY   UP-TO-DATE   AVAILABLE   AGE
+cloudnative-pg   1/1     1            1           3m13s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # alias k=kubectl
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k get no
+NAME                     STATUS   ROLES           AGE   VERSION
+platform-control-plane   Ready    control-plane   13h   v1.37.0
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k get deploy -n cnpg-system 
+NAME             READY   UP-TO-DATE   AVAILABLE   AGE
+cloudnative-pg   1/1     1            1           3m54s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k delete deploy -n cnpg-system 
+error: resource(s) were provided, but no name was specified
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k get deploy -n cnpg-system 
+NAME             READY   UP-TO-DATE   AVAILABLE   AGE
+cloudnative-pg   1/1     1            1           4m51s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k delete deploy cloudnative-pg -n cnpg-system
+deployment.apps "cloudnative-pg" deleted from cnpg-system namespace
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k get deploy -n cnpg-system 
+No resources found in cnpg-system namespace.
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k get deploy -n cnpg-system 
+No resources found in cnpg-system namespace.
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k get deploy -n cnpg-system -w
+^C
+root@dev-machine:/home/ibtisam/projects/project-9-reference # k get deploy -n cnpg-system
+No resources found in cnpg-system namespace.
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # helm -n cnpg-system history cloudnative-pg          # revision 1, deployed
+helm -n cnpg-system rollback cloudnative-pg 1
+kubectl -n cnpg-system get deploy                   # cloudnative-pg is back
+kubectl get release.helm.m.crossplane.io -A          # still SYNCED True, READY True
+REVISION        UPDATED                         STATUS          CHART                   APP VERSION     DESCRIPTION     
+1               Sun Dec 20 10:38:53 2026        deployed        cloudnative-pg-0.30.0   1.31.0          Install complete
+level=WARN msg="Rollback \"cloudnative-pg\" failed: conflict occurred while applying object cnpg-system/cnpg-controller-manager-config /v1, Kind=ConfigMap: Apply failed with 1 conflict: conflict with \"provider-helm\": .data && conflict occurred while applying object /cnpg-mutating-webhook-configuration admissionregistration.k8s.io/v1, Kind=MutatingWebhookConfiguration: Apply failed with 4 conflicts: conflicts with \"provider-helm\":\n- .webhooks[name=\"mbackup.cnpg.io\"].rules\n- .webhooks[name=\"mcluster.cnpg.io\"].rules\n- .webhooks[name=\"mdatabase.cnpg.io\"].rules\n- .webhooks[name=\"mscheduledbackup.cnpg.io\"].rules && conflict occurred while applying object /cnpg-validating-webhook-configuration admissionregistration.k8s.io/v1, Kind=ValidatingWebhookConfiguration: Apply failed with 5 conflicts: conflicts with \"provider-helm\":\n- .webhooks[name=\"vbackup.cnpg.io\"].rules\n- .webhooks[name=\"vcluster.cnpg.io\"].rules\n- .webhooks[name=\"vdatabase.cnpg.io\"].rules\n- .webhooks[name=\"vpooler.cnpg.io\"].rules\n- .webhooks[name=\"vscheduledbackup.cnpg.io\"].rules"
+Error: conflict occurred while applying object cnpg-system/cnpg-controller-manager-config /v1, Kind=ConfigMap: Apply failed with 1 conflict: conflict with "provider-helm": .data && conflict occurred while applying object /cnpg-mutating-webhook-configuration admissionregistration.k8s.io/v1, Kind=MutatingWebhookConfiguration: Apply failed with 4 conflicts: conflicts with "provider-helm":
+- .webhooks[name="mbackup.cnpg.io"].rules
+- .webhooks[name="mcluster.cnpg.io"].rules
+- .webhooks[name="mdatabase.cnpg.io"].rules
+- .webhooks[name="mscheduledbackup.cnpg.io"].rules && conflict occurred while applying object /cnpg-validating-webhook-configuration admissionregistration.k8s.io/v1, Kind=ValidatingWebhookConfiguration: Apply failed with 5 conflicts: conflicts with "provider-helm":
+- .webhooks[name="vbackup.cnpg.io"].rules
+- .webhooks[name="vcluster.cnpg.io"].rules
+- .webhooks[name="vdatabase.cnpg.io"].rules
+- .webhooks[name="vpooler.cnpg.io"].rules
+- .webhooks[name="vscheduledbackup.cnpg.io"].rules
+NAME             READY   UP-TO-DATE   AVAILABLE   AGE
+cloudnative-pg   0/1     1            0           0s
+NAMESPACE         NAME             CHART            VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg   cloudnative-pg   0.30.0    True     True    deployed   1          Install complete   13m
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get release.helm.m.crossplane.io -A          # still SYNCED True, READY True
+NAMESPACE         NAME             CHART            VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg   cloudnative-pg   0.30.0    True     True    deployed   1          Install complete   14m
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n cnpg-system get deploy                   # cloudnative-pg is back
+NAME             READY   UP-TO-DATE   AVAILABLE   AGE
+cloudnative-pg   1/1     1            1           30s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get release.helm.m.crossplane.io -A
+helm list -A                                   # now also cloudnative-pg, in cnpg-system
+kubectl get deploy,pods -n cnpg-system
+kubectl get crds | grep cnpg.io
+kubectl api-resources --api-group=postgresql.cnpg.io
+NAMESPACE         NAME             CHART            VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg   cloudnative-pg   0.30.0    True     True    deployed   1          Install complete   14m
+NAME            NAMESPACE               REVISION        UPDATED                                 STATUS          CHART                   APP VERSION
+cloudnative-pg  cnpg-system             2               2026-12-20 10:52:44.593922546 +0000 UTC failed          cloudnative-pg-0.30.0   1.31.0     
+crossplane      crossplane-system       1               2026-12-19 20:52:49.762070982 +0000 UTC deployed        crossplane-2.5.0        2.5.0      
+NAME                             READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/cloudnative-pg   1/1     1            1           63s
+
+NAME                                  READY   STATUS    RESTARTS   AGE
+pod/cloudnative-pg-86f6879dbf-vxkpg   1/1     Running   0          63s
+backups.postgresql.cnpg.io                                      Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+clusterimagecatalogs.postgresql.cnpg.io                         Cluster      v1(storage)                  2026-12-20T10:38:54Z
+clusters.postgresql.cnpg.io                                     Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+databaseroles.postgresql.cnpg.io                                Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+databases.postgresql.cnpg.io                                    Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+failoverquorums.postgresql.cnpg.io                              Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+imagecatalogs.postgresql.cnpg.io                                Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+poolers.postgresql.cnpg.io                                      Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+publications.postgresql.cnpg.io                                 Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+scheduledbackups.postgresql.cnpg.io                             Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+subscriptions.postgresql.cnpg.io                                Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+NAME                   SHORTNAMES   APIVERSION              NAMESPACED   KIND
+backups                             postgresql.cnpg.io/v1   true         Backup
+clusterimagecatalogs                postgresql.cnpg.io/v1   false        ClusterImageCatalog
+clusters                            postgresql.cnpg.io/v1   true         Cluster
+databaseroles                       postgresql.cnpg.io/v1   true         DatabaseRole
+databases                           postgresql.cnpg.io/v1   true         Database
+failoverquorums                     postgresql.cnpg.io/v1   true         FailoverQuorum
+imagecatalogs                       postgresql.cnpg.io/v1   true         ImageCatalog
+poolers                             postgresql.cnpg.io/v1   true         Pooler
+publications                        postgresql.cnpg.io/v1   true         Publication
+scheduledbackups                    postgresql.cnpg.io/v1   true         ScheduledBackup
+subscriptions                       postgresql.cnpg.io/v1   true         Subscription
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # helm list -A                                   # now also cloudnative-pg, in cnpg-system
+NAME            NAMESPACE               REVISION        UPDATED                                 STATUS          CHART                   APP VERSION
+cloudnative-pg  cnpg-system             2               2026-12-20 10:52:44.593922546 +0000 UTC failed          cloudnative-pg-0.30.0   1.31.0     
+crossplane      crossplane-system       1               2026-12-19 20:52:49.762070982 +0000 UTC deployed        crossplane-2.5.0        2.5.0      
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n platform-system delete release.helm.m.crossplane.io cloudnative-pg
+helm list -A                                      # repeat until cloudnative-pg is gone
+kubectl apply -f platform/operators/cnpg-release.yaml
+sleep 50; helm list -A                            # cloudnative-pg  REVISION 1  deployed
+kubectl get release.helm.m.crossplane.io -A       # SYNCED True, READY True
+kubectl -n cnpg-system get deploy                 # cloudnative-pg 1/1
+release.helm.m.crossplane.io "cloudnative-pg" deleted from platform-system namespace
+NAME            NAMESPACE               REVISION        UPDATED                                 STATUS          CHART                   APP VERSION
+crossplane      crossplane-system       1               2026-12-19 20:52:49.762070982 +0000 UTC deployed        crossplane-2.5.0        2.5.0      
+namespace/platform-system unchanged
+release.helm.m.crossplane.io/cloudnative-pg created
+NAME            NAMESPACE               REVISION        UPDATED                                 STATUS          CHART                   APP VERSION
+cloudnative-pg  cnpg-system             1               2026-12-20 11:04:41.27864629 +0000 UTC  deployed        cloudnative-pg-0.30.0   1.31.0     
+crossplane      crossplane-system       1               2026-12-19 20:52:49.762070982 +0000 UTC deployed        crossplane-2.5.0        2.5.0      
+NAMESPACE         NAME             CHART            VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg   cloudnative-pg   0.30.0    True     True    deployed   1          Install complete   50s
+NAME             READY   UP-TO-DATE   AVAILABLE   AGE
+cloudnative-pg   1/1     1            1           50s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get release.helm.m.crossplane.io -A
+helm list -A                                   # now also cloudnative-pg, in cnpg-system
+kubectl get deploy,pods -n cnpg-system
+kubectl get crds | grep cnpg.io
+kubectl api-resources --api-group=postgresql.cnpg.io
+NAMESPACE         NAME             CHART            VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg   cloudnative-pg   0.30.0    True     True    deployed   1          Install complete   85s
+NAME            NAMESPACE               REVISION        UPDATED                                 STATUS          CHART                   APP VERSION
+cloudnative-pg  cnpg-system             1               2026-12-20 11:04:41.27864629 +0000 UTC  deployed        cloudnative-pg-0.30.0   1.31.0     
+crossplane      crossplane-system       1               2026-12-19 20:52:49.762070982 +0000 UTC deployed        crossplane-2.5.0        2.5.0      
+NAME                             READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/cloudnative-pg   1/1     1            1           85s
+
+NAME                                  READY   STATUS    RESTARTS   AGE
+pod/cloudnative-pg-86f6879dbf-rfkq9   1/1     Running   0          85s
+backups.postgresql.cnpg.io                                      Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+clusterimagecatalogs.postgresql.cnpg.io                         Cluster      v1(storage)                  2026-12-20T10:38:54Z
+clusters.postgresql.cnpg.io                                     Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+databaseroles.postgresql.cnpg.io                                Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+databases.postgresql.cnpg.io                                    Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+failoverquorums.postgresql.cnpg.io                              Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+imagecatalogs.postgresql.cnpg.io                                Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+poolers.postgresql.cnpg.io                                      Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+publications.postgresql.cnpg.io                                 Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+scheduledbackups.postgresql.cnpg.io                             Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+subscriptions.postgresql.cnpg.io                                Namespaced   v1(storage)                  2026-12-20T10:38:54Z
+NAME                   SHORTNAMES   APIVERSION              NAMESPACED   KIND
+backups                             postgresql.cnpg.io/v1   true         Backup
+clusterimagecatalogs                postgresql.cnpg.io/v1   false        ClusterImageCatalog
+clusters                            postgresql.cnpg.io/v1   true         Cluster
+databaseroles                       postgresql.cnpg.io/v1   true         DatabaseRole
+databases                           postgresql.cnpg.io/v1   true         Database
+failoverquorums                     postgresql.cnpg.io/v1   true         FailoverQuorum
+imagecatalogs                       postgresql.cnpg.io/v1   true         ImageCatalog
+poolers                             postgresql.cnpg.io/v1   true         Pooler
+publications                        postgresql.cnpg.io/v1   true         Publication
+scheduledbackups                    postgresql.cnpg.io/v1   true         ScheduledBackup
+subscriptions                       postgresql.cnpg.io/v1   true         Subscription
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n platform-system get secrets                 # no openbao-dev-values
+kubectl get release.helm.m.crossplane.io -A            # only cloudnative-pg
+kubectl get ns openbao external-secrets reloader       # all NotFound
+No resources found in platform-system namespace.
+NAMESPACE         NAME             CHART            VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg   cloudnative-pg   0.30.0    True     True    deployed   1          Install complete   3h2m
+Error from server (NotFound): namespaces "openbao" not found
+Error from server (NotFound): namespaces "external-secrets" not found
+Error from server (NotFound): namespaces "reloader" not found
+

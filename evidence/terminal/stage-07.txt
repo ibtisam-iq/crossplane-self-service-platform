@@ -1,0 +1,113 @@
+# Stage 7 of 12: Tenant app and password rotation
+#
+# Done:            Deployed the inventory app on the orders database, then rotated the database
+#                  password while a health check ran about once a second.
+# Result:          Rollout complete 5 seconds after the new password reached the cluster. New
+#                  password accepted, old one refused, 0 of 90 health requests failed.
+# Troubleshooting: None.
+# Previous:        Stage 6, the Postgres API.
+# Next:            Stage 8, the VirtualMachine API.
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl -n team-a get externalsecret
+NAME                 STORETYPE     STORE     REFRESH INTERVAL   STATUS         READY   LAST SYNC
+orders-credentials   SecretStore   openbao   1m                 SecretSynced   True    36s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Which Deployments team-a has now. Expected: only debugbox
+kubectl -n team-a get deploy
+NAME       READY   UP-TO-DATE   AVAILABLE   AGE
+debugbox   1/1     1            1           3h59m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The team's budget. Note the USED and HARD columns; after 7.1, USED goes up
+kubectl -n team-a get resourcequota tenant-quota
+NAME           REQUEST                                                        LIMIT   AGE
+tenant-quota   pods: 2/10, requests.cpu: 350m/2, requests.memory: 640Mi/2Gi           4h5m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The Secret the app will read. Expected: it exists (ESO made it in Stage 6)
+kubectl -n team-a get secret orders-credentials
+NAME                 TYPE                       DATA   AGE
+orders-credentials   kubernetes.io/basic-auth   2      30m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Creates the Deployment and the Service in team-a
+kubectl apply -f examples/team-a/app.yaml
+deployment.apps/inventory created
+service/inventory created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Waits until both pods are ready. If it hangs, see the init container logs below
+kubectl -n team-a rollout status deploy/inventory
+deployment "inventory" successfully rolled out
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Calls the app from inside the tenant (debugbox), the way another team service would
+kubectl -n team-a exec deploy/debugbox -- curl -s http://inventory/health
+{"database":"reachable","status":"healthy"}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The app's Deployment, ReplicaSet and pods. Write down the ReplicaSet name: 7.2 proves the rollout by showing a new one
+kubectl -n team-a get deploy,rs,pods -l app=inventory
+NAME                                   DESIRED   CURRENT   READY   AGE
+replicaset.apps/inventory-7cf76f9c9b   2         2         2       101s
+
+NAME                             READY   STATUS    RESTARTS   AGE
+pod/inventory-7cf76f9c9b-vwkjm   1/1     Running   0          101s
+pod/inventory-7cf76f9c9b-xqrhq   1/1     Running   0          101s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The Service that gives the 2 pods one name
+kubectl -n team-a get svc inventory
+NAME        TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE
+inventory   ClusterIP   10.96.112.6   <none>        80/TCP    3m13s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The budget again. Compare USED with your "before" output
+kubectl -n team-a get resourcequota tenant-quota
+NAME           REQUEST                                                        LIMIT   AGE
+tenant-quota   pods: 4/10, requests.cpu: 550m/2, requests.memory: 960Mi/2Gi           4h13m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The Reloader annotation, so Reloader has something to watch
+kubectl -n team-a get deploy inventory -o jsonpath='{.metadata.annotations.secret\.reloader\.stakater\.com/reload}{"\n"}'
+orders-credentials
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The Secret's resourceVersion: a number Kubernetes changes every time the object changes
+kubectl -n team-a get secret orders-credentials -o jsonpath='{.metadata.resourceVersion}{"\n"}'
+208939
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The app's ReplicaSets. Expected: one, with 2 pods (the name you wrote down in 7.1)
+kubectl -n team-a get rs -l app=inventory
+NAME                   DESIRED   CURRENT   READY   AGE
+inventory-7cf76f9c9b   2         2         2       5m12s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The password's version number in OpenBao. Needs the bao shortcut from Stage 4
+bao kv metadata get tenants/team-a/orders | grep current_version
+current_version             1
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Runs the rotation. Takes about 90 seconds because the probe runs that long
+./demo/rotate.sh
+wrote tenants/team-a/orders (new password, 20:23:14 UTC)
+t+0s  Secret updated by ESO
+t+1s  Reloader started a rollout
+t+5s  rollout complete, all pods ready
+new password login: 1
+old password login: command terminated with exit code 2
+probe: 90 requests, 0 failed
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # CNPG's own report on the database role: "reconciled" means it applied the new password
+kubectl -n team-a get cluster orders -o jsonpath='{.status.managedRolesStatus.byStatus}{"\n"}'
+{"reconciled":["app"],"reserved":["postgres","cnpg_metrics_exporter","streaming_replica"]}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: a different number than before. ESO rewrote the Secret
+kubectl -n team-a get secret orders-credentials -o jsonpath='{.metadata.resourceVersion}{"\n"}'
+217531
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: a NEW ReplicaSet with 2 pods, and the old one at 0. Reloader rolled the app
+kubectl -n team-a get rs -l app=inventory
+NAME                   DESIRED   CURRENT   READY   AGE
+inventory-79d8999b75   2         2         2       3m17s
+inventory-7cf76f9c9b   0         0         0       10m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: current_version is 1 higher than before. OpenBao holds the new password
+bao kv metadata get tenants/team-a/orders | grep current_version
+current_version             2
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The full role report; reconciled again means CNPG ran ALTER ROLE
+kubectl -n team-a get cluster orders -o jsonpath='{.status.managedRolesStatus}{"\n"}'
+{"byStatus":{"reconciled":["app"],"reserved":["postgres","cnpg_metrics_exporter","streaming_replica"]},"passwordStatus":{"app":{"resourceVersion":"217531","transactionID":683}}}
+

@@ -1,0 +1,139 @@
+# Stage 4 of 12: OpenBao and secret delivery
+#
+# Done:            Generated a random OpenBao token, installed OpenBao, External Secrets Operator
+#                  and Reloader as Releases, configured one policy and one login role per tenant.
+# Result:          Four Releases READY. The chart default token "root" is refused with 403. The
+#                  team-a role is limited to tenants/team-a and to its own ServiceAccount.
+# Troubleshooting: None. The two NotFound errors at the end are expected: the OpenBao NetworkPolicy
+#                  is created in Stage 5.
+# Previous:        Stage 3, providers and CloudNativePG.
+# Next:            Stage 5, the Tenant API.
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # chmod +x bootstrap/secrets.sh
+./bootstrap/secrets.sh
+kubectl apply -f platform/operators/releases.yaml
+sleep 50; kubectl get release.helm.m.crossplane.io -A
+namespace/platform-system configured
+secret/openbao-dev-values created
+OpenBao dev token stored in secret platform-system/openbao-dev-values (key: token)
+release.helm.m.crossplane.io/openbao created
+release.helm.m.crossplane.io/external-secrets created
+release.helm.m.crossplane.io/reloader created
+NAMESPACE         NAME               CHART              VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg     cloudnative-pg     0.30.0    True     True    deployed   1          Install complete   3h3m
+platform-system   external-secrets   external-secrets   3.0.0     True     True    deployed   1          Install complete   51s
+platform-system   openbao            openbao            0.30.9    True     True    deployed   1          Install complete   51s
+platform-system   reloader           reloader           2.2.21    True     True    deployed   1          Install complete   51s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n platform-system get secret openbao-dev-values -o jsonpath='{.data}' | python3 -c 'import sys,json; print(list(json.load(sys.stdin)))'
+kubectl get release.helm.m.crossplane.io -A
+kubectl get pods -n openbao; kubectl get pods -n external-secrets; kubectl get pods -n reloader
+kubectl get crds | grep -c external-secrets.io
+kubectl get clusterrolebinding | grep openbao
+['token', 'values.yaml']
+NAMESPACE         NAME               CHART              VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+platform-system   cloudnative-pg     cloudnative-pg     0.30.0    True     True    deployed   1          Install complete   3h4m
+platform-system   external-secrets   external-secrets   3.0.0     True     True    deployed   1          Install complete   91s
+platform-system   openbao            openbao            0.30.9    True     True    deployed   1          Install complete   91s
+platform-system   reloader           reloader           2.2.21    True     True    deployed   1          Install complete   91s
+NAME        READY   STATUS    RESTARTS   AGE
+openbao-0   1/1     Running   0          90s
+NAME                                                READY   STATUS    RESTARTS   AGE
+external-secrets-cert-controller-6cc45c7474-twmv4   1/1     Running   0          89s
+external-secrets-d6bcdd795-9r2t5                    1/1     Running   0          89s
+external-secrets-webhook-64c79b7655-njj89           1/1     Running   0          89s
+NAME                                 READY   STATUS    RESTARTS   AGE
+reloader-reloader-5b846d8b57-x5zxk   1/1     Running   0          90s
+25
+openbao-openbao-server-binding                                          ClusterRole/system:auth-delegator                                                   90s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n openbao exec openbao-0 -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=root bao token lookup; echo "exit=$?"
+Error looking up token: Error making API request.
+
+URL: GET http://127.0.0.1:8200/v1/auth/token/lookup-self
+Code: 403. Errors:
+
+* permission denied
+command terminated with exit code 2
+exit=2
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # TOKEN=$(kubectl -n platform-system get secret openbao-dev-values -o jsonpath='{.data.token}' | base64 -d)
+kubectl -n openbao exec openbao-0 -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN="$TOKEN" bao token lookup >/dev/null; echo "exit=$?"   # exit=0
+exit=0
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # TOKEN=$(kubectl -n platform-system get secret openbao-dev-values -o jsonpath='{.data.token}' | base64 -d)
+bao() { kubectl -n openbao exec -i openbao-0 -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN="$TOKEN" bao "$@"; }
+bao secrets list        # cubbyhole/, identity/, secret/ (dev mode's defaults): no tenants/
+bao auth list           # only token/
+bao policy list         # default, root
+Path          Type         Accessor              Description
+----          ----         --------              -----------
+cubbyhole/    cubbyhole    cubbyhole_9981d256    per-token private secret storage
+identity/     identity     identity_598eb025     identity store
+secret/       kv           kv_2e8c53ed           key/value secret storage
+sys/          system       system_6e44e3f7       system endpoints used for control, policy and debugging
+Path      Type     Accessor               Description                Version
+----      ----     --------               -----------                -------
+token/    token    auth_token_8265c067    token based credentials    n/a
+default
+root
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # chmod +x platform/openbao/setup.sh
+./platform/openbao/setup.sh team-a team-b
+kubectl get clusterrolebinding | grep openbao
+Success! Enabled the kv-v2 secrets engine at: tenants/
+Success! Enabled kubernetes auth method at: kubernetes/
+configured tenant team-a
+configured tenant team-b
+openbao-openbao-server-binding                                          ClusterRole/system:auth-delegator                                                   4m41s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # bao secrets list        # now also tenants/   (type kv)
+bao auth list           # now also kubernetes/
+bao policy list         # now also tenant-team-a, tenant-team-b
+bao policy read tenant-team-a
+bao read auth/kubernetes/role/tenant-team-a
+Path          Type         Accessor              Description
+----          ----         --------              -----------
+cubbyhole/    cubbyhole    cubbyhole_9981d256    per-token private secret storage
+identity/     identity     identity_598eb025     identity store
+secret/       kv           kv_2e8c53ed           key/value secret storage
+sys/          system       system_6e44e3f7       system endpoints used for control, policy and debugging
+tenants/      kv           kv_a2d2338d           n/a
+Path           Type          Accessor                    Description                Version
+----           ----          --------                    -----------                -------
+kubernetes/    kubernetes    auth_kubernetes_562ab36c    n/a                        n/a
+token/         token         auth_token_8265c067         token based credentials    n/a
+default
+tenant-team-a
+tenant-team-b
+root
+path "tenants/data/team-a/*" { capabilities = ["read"] }
+path "tenants/metadata/team-a/*" { capabilities = ["read", "list"] }
+Key                                         Value
+---                                         -----
+alias_name_source                           serviceaccount_uid
+bound_service_account_names                 [secrets-reader]
+bound_service_account_namespace_selector    n/a
+bound_service_account_namespaces            [team-a]
+token_bound_cidrs                           []
+token_explicit_max_ttl                      0s
+token_max_ttl                               0s
+token_no_default_policy                     false
+token_num_uses                              0
+token_period                                0s
+token_policies                              [tenant-team-a]
+token_strictly_bind_ip                      false
+token_ttl                                   1h
+token_type                                  default
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n openbao get networkpolicy                 # before 5.5: No resources found
+# after 5.5:
+kubectl -n openbao get networkpolicy allow-only-external-secrets
+kubectl -n openbao describe networkpolicy allow-only-external-secrets
+No resources found in openbao namespace.
+Error from server (NotFound): networkpolicies.networking.k8s.io "allow-only-external-secrets" not found
+Error from server (NotFound): networkpolicies.networking.k8s.io "allow-only-external-secrets" not found
+

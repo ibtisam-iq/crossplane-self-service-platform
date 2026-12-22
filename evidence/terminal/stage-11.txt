@@ -1,0 +1,130 @@
+# Stage 11 of 12: Observability
+#
+# Done:            Added PodMonitors for Crossplane, its providers and functions, loaded two alert
+#                  rules, opened Grafana.
+# Result:          Five of five targets up, both alerts loaded and inactive. Screenshot:
+#                  evidence/images/stage-11-grafana.png.
+# Troubleshooting: None.
+# Previous:        Stage 10, GitOps with Argo CD.
+# Next:            Stage 12, the final proofs.
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/openbao/setup.sh team-a team-b
+configured tenant team-a
+configured tenant team-b
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/openbao/seed.sh team-a orders
+wrote tenants/team-a/orders (new password, 21:14:44 UTC)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/openbao/seed.sh team-a payments
+wrote tenants/team-a/payments (new password, 21:15:09 UTC)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./platform/kcp/start-kcp.sh
+kcp is ready. Server: https://172.16.0.2:6443
+
+ibtisam@dev-machine:~/projects/project-9-reference $ free -m
+               total        used        free      shared  buff/cache   available
+Mem:           10021        7141         133          70        3103        2880
+Swap:              0           0           0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: No resources found in crossplane-system namespace.
+kubectl -n crossplane-system get podmonitors
+No resources found in crossplane-system namespace.
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The pods we are about to watch. Expected: 5 Running (crossplane, 2 provider-*, 2 function-*), plus crossplane-rbac-manager
+kubectl -n crossplane-system get pods
+NAME                                                         READY   STATUS    RESTARTS       AGE
+crossplane-7c5bdcf478-lpt8p                                  1/1     Running   2 (110m ago)   2d
+crossplane-rbac-manager-698d77b96b-7nksf                     1/1     Running   2 (110m ago)   2d
+function-auto-ready-40d7657e7137-97f6bbb9c-j8nq7             1/1     Running   2 (110m ago)   35h
+function-patch-and-transform-c30cd5834096-6745747844-6trvr   1/1     Running   2 (110m ago)   35h
+provider-helm-89e6cd75afc5-5db687f4bb-nn72d                  1/1     Running   2 (110m ago)   35h
+provider-kubernetes-0c8c6f65a97f-59f74f665b-w2df7            1/1     Running   2 (110m ago)   35h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Hands both PodMonitors to the Prometheus Operator
+kubectl apply -f platform/observability/podmonitors.yaml
+podmonitor.monitoring.coreos.com/crossplane created
+podmonitor.monitoring.coreos.com/crossplane-packages created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Prometheus reloads its scrape list and visits each pod once; give it a minute
+sleep 60
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Prometheus's address inside the cluster, kept in a variable for the rest of the stage
+P=http://kube-prometheus-stack-prometheus.monitoring:9090
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Every target Prometheus scrapes in crossplane-system, with its health. Expected: 5 lines, each ending in "up"
+kubectl -n team-a exec deploy/debugbox -- curl -s "$P/api/v1/targets?state=active" | python3 -c 'import sys,json; [print(t["labels"].get("pod"), t["health"]) for t in json.load(sys.stdin)["data"]["activeTargets"] if t["labels"].get("namespace")=="crossplane-system"]'
+function-auto-ready-40d7657e7137-97f6bbb9c-j8nq7 up
+function-patch-and-transform-c30cd5834096-6745747844-6trvr up
+provider-helm-89e6cd75afc5-5db687f4bb-nn72d up
+provider-kubernetes-0c8c6f65a97f-59f74f665b-w2df7 up
+crossplane-7c5bdcf478-lpt8p up
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: crossplane and crossplane-packages
+kubectl -n crossplane-system get podmonitors
+NAME                  AGE
+crossplane            3m17s
+crossplane-packages   3m17s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # A helper: q '<PromQL>' sends one query to Prometheus and prints the JSON answer
+q() { kubectl -n team-a exec deploy/debugbox -- curl -s -G "$P/api/v1/query" --data-urlencode "query=$1"; }
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Question 1: how many managed resources of each kind are Ready?
+q 'sum by (gvk) (crossplane_managed_resource_ready)'
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"gvk":"helm.crossplane.io/v1beta1, Kind=Release"},"value":[1797888150.695,"0"]},{"metric":{"gvk":"helm.m.crossplane.io/v1beta1, Kind=Release"},"value":[1797888150.695,"6"]},{"metric":{"gvk":"kubernetes.crossplane.io/v1alpha2, Kind=Object"},"value":[1797888150.695,"0"]},{"metric":{"gvk":"kubernetes.m.crossplane.io/v1alpha1, Kind=Object"},"value":[1797888150.695,"2"]}]}}
+ibtisam@dev-machine:~/projects/project-9-reference $ # Question 2: how many exist but are NOT Ready? Expected: values of 0, or an empty result
+q 'sum by (gvk) (crossplane_managed_resource_exists) - sum by (gvk) (crossplane_managed_resource_ready)'
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"gvk":"helm.crossplane.io/v1beta1, Kind=Release"},"value":[1797888168.841,"0"]},{"metric":{"gvk":"helm.m.crossplane.io/v1beta1, Kind=Release"},"value":[1797888168.841,"0"]},{"metric":{"gvk":"kubernetes.crossplane.io/v1alpha2, Kind=Object"},"value":[1797888168.841,"0"]},{"metric":{"gvk":"kubernetes.m.crossplane.io/v1alpha1, Kind=Object"},"value":[1797888168.841,"0"]}]}}
+ibtisam@dev-machine:~/projects/project-9-reference $ # Question 3: how often has each composition function run?
+q 'sum by (function_name) (function_run_function_seconds_count)'
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"function_name":"function-auto-ready"},"value":[1797888180.716,"649"]},{"metric":{"function_name":"function-patch-and-transform"},"value":[1797888180.716,"649"]}]}}
+ibtisam@dev-machine:~/projects/project-9-reference $ # Question 4: how much reconcile work has each Crossplane controller done?
+q 'sum by (controller) (controller_runtime_reconcile_total{namespace="crossplane-system"})'
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"controller":"crd-gate"},"value":[1797888193.759,"153"]},{"metric":{"controller":"managed/release.helm.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"managed/release.helm.m.crossplane.io"},"value":[1797888193.759,"72"]},{"metric":{"controller":"providerconfig/clusterproviderconfig.helm.m.crossplane.io"},"value":[1797888193.759,"1"]},{"metric":{"controller":"providerconfig/providerconfig.helm.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"providerconfig/providerconfig.helm.m.crossplane.io"},"value":[1797888193.759,"1"]},{"metric":{"controller":"composite/postgres.platform.ibtisam-iq.com"},"value":[1797888193.759,"271"]},{"metric":{"controller":"composite/tenants.platform.ibtisam-iq.com"},"value":[1797888193.759,"260"]},{"metric":{"controller":"composite/virtualmachines.platform.ibtisam-iq.com"},"value":[1797888193.759,"122"]},{"metric":{"controller":"defined/compositeresourcedefinition.apiextensions.crossplane.io"},"value":[1797888193.759,"9"]},{"metric":{"controller":"mrap/managedresourceactivationpolicy"},"value":[1797888193.759,"1"]},{"metric":{"controller":"mrd/managedresourcedefinition"},"value":[1797888193.759,"6"]},{"metric":{"controller":"offered/compositeresourcedefinition.apiextensions.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"package-runtime/functionrevision.pkg.crossplane.io"},"value":[1797888193.759,"6"]},{"metric":{"controller":"package-runtime/providerrevision.pkg.crossplane.io"},"value":[1797888193.759,"8"]},{"metric":{"controller":"packages/configuration.pkg.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"packages/configurationrevision.pkg.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"packages/function.pkg.crossplane.io"},"value":[1797888193.759,"4"]},{"metric":{"controller":"packages/functionrevision.pkg.crossplane.io"},"value":[1797888193.759,"2"]},{"metric":{"controller":"packages/lock.pkg.crossplane.io"},"value":[1797888193.759,"2"]},{"metric":{"controller":"packages/provider.pkg.crossplane.io"},"value":[1797888193.759,"6"]},{"metric":{"controller":"packages/providerrevision.pkg.crossplane.io"},"value":[1797888193.759,"4"]},{"metric":{"controller":"revision/compositionrevision.apiextensions.crossplane.io"},"value":[1797888193.759,"10"]},{"metric":{"controller":"revisions/composition.apiextensions.crossplane.io"},"value":[1797888193.759,"12"]},{"metric":{"controller":"usage/clusterusage.protection.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"usage/usage.apiextensions.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"usage/usage.protection.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"managed/object.kubernetes.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"managed/object.kubernetes.m.crossplane.io"},"value":[1797888193.759,"242"]},{"metric":{"controller":"managed/observedobjectcollection.kubernetes.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"managed/observedobjectcollection.kubernetes.m.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"providerconfig/clusterproviderconfig.kubernetes.m.crossplane.io"},"value":[1797888193.759,"4"]},{"metric":{"controller":"providerconfig/providerconfig.kubernetes.crossplane.io"},"value":[1797888193.759,"0"]},{"metric":{"controller":"providerconfig/providerconfig.kubernetes.m.crossplane.io"},"value":[1797888193.759,"1"]}]}}
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: Error from server (NotFound): prometheusrules.monitoring.coreos.com "platform-alerts" not found
+kubectl -n monitoring get prometheusrule platform-alerts
+Error from server (NotFound): prometheusrules.monitoring.coreos.com "platform-alerts" not found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Hands the two alert rules to the Prometheus Operator
+kubectl apply -f platform/observability/alerts.yaml
+prometheusrule.monitoring.coreos.com/platform-alerts created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ sleep 60
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Every platform alert Prometheus has loaded. Expected: 2 lines, each "<name> ok inactive"
+kubectl -n team-a exec deploy/debugbox -- curl -s "$P/api/v1/rules?type=alert" | python3 -c 'import sys,json; [print(r["name"], r["health"], r["state"]) for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"] if r["name"].startswith(("Crossplane","Composite"))]'
+CrossplaneManagedResourceNotReady ok inactive
+CompositeReconcileErrors ok inactive
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: platform-alerts, with an AGE
+kubectl -n monitoring get prometheusrule platform-alerts
+NAME              AGE
+platform-alerts   6m3s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The Grafana service. Expected: kube-prometheus-stack-grafana, port 80/TCP
+kubectl -n monitoring get svc kube-prometheus-stack-grafana
+NAME                            TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE
+kube-prometheus-stack-grafana   ClusterIP   10.96.45.89   <none>        80/TCP    5h13m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The admin password the chart generated. Copy it; it is printed only for you
+kubectl -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+<redacted>
+
+ibtisam@dev-machine:~ $ # Opens Grafana on the play's port 3000. This command keeps running: leave this terminal open, and use a second one for anything else
+kubectl -n monitoring port-forward --address 0.0.0.0 svc/kube-prometheus-stack-grafana 3000:80
+Forwarding from 0.0.0.0:3000 -> 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000
+Handling connection for 3000

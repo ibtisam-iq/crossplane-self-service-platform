@@ -1,0 +1,189 @@
+# Stage 5 of 12: Tenant API
+#
+# Done:            Published the Tenant API, ordered team-a and team-b, tested isolation and drift
+#                  correction.
+# Result:          Both tenants READY. Isolation 7 of 8 PASS; the one FAIL is expected, the Postgres
+#                  API arrives in Stage 6. A deleted NetworkPolicy and an edited quota were restored
+#                  within a second.
+# Troubleshooting: I-04, tenants stuck at READY False because the composition already contained the
+#                  kcp workspace of Stage 9; fixed by removing that resource until then.
+# Previous:        Stage 4, OpenBao and secret delivery.
+# Next:            restart-recovery.txt, then Stage 6, the Postgres API.
+#
+# I-xx entries: docs/troubleshooting.md
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # awk 'BEGIN{RS="---"} NR==1' examples/tenants.yaml > /tmp/xr-team-a.yaml
+crossplane composition render /tmp/xr-team-a.yaml apis/tenant/composition.yaml platform/crossplane/functions.yaml \
+  | grep '^kind:' | sort | uniq -c
+      1 kind: LimitRange
+      1 kind: Namespace
+      2 kind: NetworkPolicy
+      1 kind: Object
+      1 kind: ResourceQuota
+      1 kind: RoleBinding
+      1 kind: SecretStore
+      1 kind: ServiceAccount
+      1 kind: Tenant
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get xrd                                  # No resources found
+kubectl api-resources | grep -i tenant           # nothing: kind Tenant does not exist yet
+kubectl get ns | grep team                       # nothing
+kubectl get clusterrole | grep -E 'crossplane-compose|tenant-admin'   # nothing
+No resources found
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl apply -f platform/rbac/rbac.yaml -f apis/tenant/xrd.yaml
+kubectl wait xrd tenants.platform.ibtisam-iq.com --for=condition=Established --timeout=30s
+kubectl apply -f apis/tenant/composition.yaml -f examples/tenants.yaml
+sleep 30
+kubectl get tenants
+crossplane resource trace tenant/team-a
+clusterrole.rbac.authorization.k8s.io/crossplane-compose-tenant created
+clusterrole.rbac.authorization.k8s.io/tenant-admin created
+networkpolicy.networking.k8s.io/allow-only-external-secrets created
+compositeresourcedefinition.apiextensions.crossplane.io/tenants.platform.ibtisam-iq.com created
+compositeresourcedefinition.apiextensions.crossplane.io/tenants.platform.ibtisam-iq.com condition met
+composition.apiextensions.crossplane.io/tenant created
+tenant.platform.ibtisam-iq.com/team-a created
+tenant.platform.ibtisam-iq.com/team-b created
+NAME     NAMESPACE   KCP-WORKSPACE   SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a                      small   True     False   True         tenant        30s
+team-b   team-b                      small   True     False   True         tenant        30s
+NAME                                                  SYNCED   READY   STATUS
+Tenant/team-a                                         True     False   Creating: Unready resources: kcp-workspace
+├─ SecretStore/openbao (team-a)                       -        True    Valid: store validated
+├─ Object/kcp-workspace-team-a (platform-system)      False    -       ReconcileError: ...ClusterProviderConfig.kubernetes.m.crossplane.io "kcp" not found
+├─ NetworkPolicy/allow-platform-operators (team-a)    -        -       
+├─ NetworkPolicy/default-deny-cross-tenant (team-a)   -        -       
+├─ RoleBinding/tenant-admin (team-a)                  -        -       
+├─ LimitRange/tenant-defaults (team-a)                -        -       
+├─ Namespace/team-a                                   -        -       
+├─ ResourceQuota/tenant-quota (team-a)                -        -       
+└─ ServiceAccount/secrets-reader (team-a)             -        -       
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE   SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a                      small   True     False   True         tenant        73s
+team-b   team-b                      small   True     False   True         tenant        73s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl get xrd                                  # tenants.platform.ibtisam-iq.com  ESTABLISHED True
+kubectl api-resources --api-group=platform.ibtisam-iq.com
+kubectl get ns team-a team-b
+kubectl -n team-a get resourcequota,limitrange,networkpolicy,rolebinding,sa,secretstore
+kubectl -n openbao get networkpolicy
+NAME                              ESTABLISHED   OFFERED   AGE
+tenants.platform.ibtisam-iq.com   True                    2m
+NAME      SHORTNAMES   APIVERSION                         NAMESPACED   KIND
+tenants                platform.ibtisam-iq.com/v1alpha1   false        Tenant
+NAME     STATUS   AGE
+team-a   Active   115s
+team-b   Active   116s
+NAME                         REQUEST                                                 LIMIT   AGE
+resourcequota/tenant-quota   pods: 0/10, requests.cpu: 0/2, requests.memory: 0/2Gi           115s
+
+NAME                         CREATED AT
+limitrange/tenant-defaults   2026-12-20T16:06:58Z
+
+NAME                                                        POD-SELECTOR   AGE
+networkpolicy.networking.k8s.io/allow-platform-operators    <none>         115s
+networkpolicy.networking.k8s.io/default-deny-cross-tenant   <none>         115s
+
+NAME                                                 ROLE                       AGE
+rolebinding.rbac.authorization.k8s.io/tenant-admin   ClusterRole/tenant-admin   115s
+
+NAME                            AGE
+serviceaccount/default          115s
+serviceaccount/secrets-reader   115s
+
+NAME                                      AGE    STATUS   CAPABILITIES   READY
+secretstore.external-secrets.io/openbao   115s   Valid    ReadWrite      True
+NAME                          POD-SELECTOR   AGE
+allow-only-external-secrets   <none>         2m
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # chmod +x demo/*.sh
+./demo/isolation.sh
+== RBAC: what can team-a-admins do in team-a?
+Warning: the server doesn't have a resource type 'postgres' in group 'platform.ibtisam-iq.com'
+
+FAIL  can create postgres
+PASS  can create deployments
+PASS  cannot delete networkpolicies
+PASS  cannot patch resourcequotas
+PASS  cannot read team-b
+== Network: start a web server in team-b and a DebugBox in each tenant
+deployment.apps/web created
+service/web exposed
+deployment.apps/debugbox created
+deployment.apps/debugbox created
+PASS  team-b reaches its own web (200)
+command terminated with exit code 28
+PASS  team-a blocked from team-b (timeout)
+command terminated with exit code 28
+PASS  team-a blocked from OpenBao (timeout)
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n team-a get deploy        # debugbox
+kubectl -n team-b get deploy,svc    # debugbox, web (nginx) and its Service
+NAME       READY   UP-TO-DATE   AVAILABLE   AGE
+debugbox   1/1     1            1           45s
+NAME                       READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/debugbox   1/1     1            1           44s
+deployment.apps/web        1/1     1            1           45s
+
+NAME          TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)   AGE
+service/web   ClusterIP   10.96.72.3   <none>        80/TCP    45s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n team-a get networkpolicy default-deny-cross-tenant -o jsonpath='{.metadata.uid}{"\n"}'
+kubectl -n team-a get resourcequota tenant-quota -o jsonpath='{.spec.hard.pods}{"\n"}'   # 10
+1061590a-cbb5-4181-9a9e-07a06cd2afac
+10
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # ./demo/drift.sh
+== Delete the tenant's default-deny NetworkPolicy
+networkpolicy.networking.k8s.io "default-deny-cross-tenant" deleted from team-a namespace
+restored after 0s
+== Raise the pod quota by hand from 10 to 99
+resourcequota/tenant-quota patched
+reverted to 10 after 0s
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl -n team-a get networkpolicy default-deny-cross-tenant -o jsonpath='{.metadata.uid}{"\n"}'   # a DIFFERENT uid
+kubectl -n team-a get resourcequota tenant-quota -o jsonpath='{.spec.hard.pods}{"\n"}'          # 10 again
+b2edf13e-3ee3-40fd-882e-6bf369f8e27b
+10
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # kubectl apply -f platform/rbac/rbac.yaml -f apis/tenant/composition.yaml
+clusterrole.rbac.authorization.k8s.io/crossplane-compose-tenant unchanged
+clusterrole.rbac.authorization.k8s.io/tenant-admin unchanged
+networkpolicy.networking.k8s.io/allow-only-external-secrets unchanged
+composition.apiextensions.crossplane.io/tenant unchanged
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # cp apis/tenant/composition.yaml /tmp/composition-full.yaml
+sed -i '/# 9. The tenant.s own kcp workspace/,/toFieldPath: status.workspaceURL/d' apis/tenant/composition.yaml
+grep -c kcp-workspace apis/tenant/composition.yaml
+kubectl apply -f apis/tenant/composition.yaml
+sleep 20
+kubectl get compositionrevision -l crossplane.io/composition-name=tenant
+kubectl get tenants
+crossplane resource trace tenant/team-a
+0
+composition.apiextensions.crossplane.io/tenant configured
+NAME             REVISION   XR-KIND   XR-APIVERSION                      AGE
+tenant-d745ccb   1          Tenant    platform.ibtisam-iq.com/v1alpha1   10m
+tenant-eb0ae86   2          Tenant    platform.ibtisam-iq.com/v1alpha1   20s
+NAME     NAMESPACE   KCP-WORKSPACE   SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a                      small   True     True    True         tenant        10m
+team-b   team-b                      small   True     True    True         tenant        10m
+NAME                                                  SYNCED   READY   STATUS
+Tenant/team-a                                         True     True    Available
+├─ SecretStore/openbao (team-a)                       -        True    Valid: store validated
+├─ NetworkPolicy/allow-platform-operators (team-a)    -        -       
+├─ NetworkPolicy/default-deny-cross-tenant (team-a)   -        -       
+├─ RoleBinding/tenant-admin (team-a)                  -        -       
+├─ LimitRange/tenant-defaults (team-a)                -        -       
+├─ Namespace/team-a                                   -        -       
+├─ ResourceQuota/tenant-quota (team-a)                -        -       
+└─ ServiceAccount/secrets-reader (team-a)             -        -       
+
+root@dev-machine:/home/ibtisam/projects/project-9-reference # 
+

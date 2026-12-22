@@ -1,0 +1,357 @@
+# Stage 10 of 12: GitOps with Argo CD
+#
+# Done:            Installed Argo CD and the Prometheus stack as Releases, pointed two Applications
+#                  at this repository, ordered the payments database with a Git commit.
+# Result:          Both Applications Synced and Healthy. The payments database was created from
+#                  commit b4917aa, with no kubectl apply.
+# Troubleshooting: I-09, the tenants Application stayed Progressing because a restart had emptied
+#                  OpenBao; fixed by re-running setup.sh and seed.sh.
+# Previous:        Stage 9, kcp workspaces.
+# Next:            Stage 11, observability.
+#
+# I-xx entries: docs/troubleshooting.md
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~ $ df -h
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root        99G   16G   79G  17% /
+tmpfs           4.9G     0  4.9G   0% /dev/shm
+tmpfs           2.0G  368K  2.0G   1% /run
+tmpfs           5.0M     0  5.0M   0% /run/lock
+tmpfs          1003M   12K 1003M   1% /run/user/1001
+
+ibtisam@dev-machine:~ $ free -m
+               total        used        free      shared  buff/cache   available
+Mem:           10021        5206         262          44        4903        4815
+Swap:              0           0           0
+
+ibtisam@dev-machine:~ $ # The Releases so far. Expected: 4 (cloudnative-pg, external-secrets, reloader, openbao), all SYNCED and READY True
+kubectl get release.helm.m.crossplane.io -n platform-system
+NAME               CHART              VERSION   SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+cloudnative-pg     cloudnative-pg     0.30.0    True     True    deployed   1          Install complete   29h
+external-secrets   external-secrets   3.0.0     True     True    deployed   1          Install complete   26h
+openbao            openbao            0.30.9    True     True    deployed   1          Install complete   26h
+reloader           reloader           2.2.21    True     True    deployed   1          Install complete   26h
+
+ibtisam@dev-machine:~ $ # Expected: Error from server (NotFound) for both
+kubectl get ns argocd monitoring
+Error from server (NotFound): namespaces "argocd" not found
+Error from server (NotFound): namespaces "monitoring" not found
+
+ibtisam@dev-machine:~ $ # Free memory, in MB. These two charts need about 1.5 GiB more; look at the "available" column
+free -m
+               total        used        free      shared  buff/cache   available
+Mem:           10021        5156         319          44        4896        4865
+Swap:              0           0           0
+
+ibtisam@dev-machine:~ $ # Hands both Releases to Crossplane
+kubectl apply -f platform/operators/gitops-observability.yaml
+error: the path "platform/operators/gitops-observability.yaml" does not exist
+
+ibtisam@dev-machine:~ $ cd projects/project-9-reference/
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl apply -f platform/operators/gitops-observability.yaml
+release.helm.m.crossplane.io/argocd created
+release.helm.m.crossplane.io/kube-prometheus-stack created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The charts are big; give provider-helm a minute (wait: true holds READY until the pods are up)
+sleep 60
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: 6 Releases. argocd and kube-prometheus-stack may still be READY False; run again after a minute until True
+kubectl get release.helm.m.crossplane.io -n platform-system
+NAME                    CHART                   VERSION    SYNCED   READY   STATE      REVISION   DESCRIPTION        AGE
+argocd                  argo-cd                 10.20.12   True     True    deployed   1          Install complete   88s
+cloudnative-pg          cloudnative-pg          0.30.0     True     True    deployed   1          Install complete   29h
+external-secrets        external-secrets        3.0.0      True     True    deployed   1          Install complete   26h
+kube-prometheus-stack   kube-prometheus-stack   96.9.0     True     True    deployed   1          Install complete   88s
+openbao                 openbao                 0.30.9     True     True    deployed   1          Install complete   26h
+reloader                reloader                2.2.21     True     True    deployed   1          Install complete   26h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Argo CD's pods. Expected: all Running (server, repo-server, application-controller, redis, applicationset-controller)
+kubectl -n argocd get pods
+NAME                                                READY   STATUS    RESTARTS   AGE
+argocd-application-controller-0                     1/1     Running   0          88s
+argocd-applicationset-controller-5c84cb99cc-gnhw7   1/1     Running   0          88s
+argocd-redis-864694766-7mhbc                        1/1     Running   0          88s
+argocd-repo-server-68d98df4bf-cr8s4                 1/1     Running   0          88s
+argocd-server-7568f87df5-95m4j                      1/1     Running   0          88s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Prometheus stack's pods. Expected: all Running (operator, prometheus, grafana, kube-state-metrics)
+kubectl -n monitoring get pods
+NAME                                                        READY   STATUS    RESTARTS   AGE
+kube-prometheus-stack-grafana-77645bd869-mkb4z              3/3     Running   0          102s
+kube-prometheus-stack-kube-state-metrics-745895c47b-fpvpq   1/1     Running   0          102s
+kube-prometheus-stack-operator-59f6984f56-mqldv             1/1     Running   0          102s
+prometheus-kube-prometheus-stack-prometheus-0               2/2     Running   0          96s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # New kinds from Argo CD. Look for Application
+kubectl api-resources --api-group=argoproj.io
+NAME              SHORTNAMES         APIVERSION             NAMESPACED   KIND
+applications      app,apps           argoproj.io/v1alpha1   true         Application
+applicationsets   appset,appsets     argoproj.io/v1alpha1   true         ApplicationSet
+appprojects       appproj,appprojs   argoproj.io/v1alpha1   true         AppProject
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # New kinds from the Prometheus Operator. Look for PodMonitor and PrometheusRule
+kubectl api-resources --api-group=monitoring.coreos.com
+NAME                  SHORTNAMES   APIVERSION                       NAMESPACED   KIND
+alertmanagerconfigs   amcfg        monitoring.coreos.com/v1alpha1   true         AlertmanagerConfig
+alertmanagers         am           monitoring.coreos.com/v1         true         Alertmanager
+podmonitors           pmon         monitoring.coreos.com/v1         true         PodMonitor
+probes                prb          monitoring.coreos.com/v1         true         Probe
+prometheusagents      promagent    monitoring.coreos.com/v1alpha1   true         PrometheusAgent
+prometheuses          prom         monitoring.coreos.com/v1         true         Prometheus
+prometheusrules       promrule     monitoring.coreos.com/v1         true         PrometheusRule
+scrapeconfigs         scfg         monitoring.coreos.com/v1alpha1   true         ScrapeConfig
+servicemonitors       smon         monitoring.coreos.com/v1         true         ServiceMonitor
+thanosrulers          ruler        monitoring.coreos.com/v1         true         ThanosRuler
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Memory again, to compare with the before-check
+free -m
+               total        used        free      shared  buff/cache   available
+Mem:           10021        6996         291          46        3086        3025
+Swap:              0           0           0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Argo CD Applications. Expected: No resources found
+kubectl -n argocd get applications
+No resources found in argocd namespace.
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Creates both Applications; Argo CD starts reading your repo
+kubectl apply -f gitops/applications.yaml
+application.argoproj.io/platform-apis created
+application.argoproj.io/tenants created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Gives Argo CD time to read the repo and compare
+sleep 45
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: platform-apis and tenants, both Synced and Healthy
+kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Progressing
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Progressing
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Progressing
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Which resource Argo CD is waiting on. Look for the row that isn't Healthy
+kubectl -n argocd get application tenants -o jsonpath='{range .status.resources[*]}{.kind}{"  "}{.namespace}/{.name}{"  "}{.health.status}{"\n"}{end}'
+Service  team-a/inventory  
+Deployment  team-a/inventory  
+Postgres  team-a/orders  
+Tenant  /team-a  
+Tenant  /team-b  
+VirtualMachine  team-a/jumpbox  
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # team-a's pods. Look for a new pod next to the old one
+kubectl -n team-a get pods
+NAME                          READY   STATUS    RESTARTS      AGE
+debugbox-5d84f78d8c-mmsb2     1/1     Running   2 (40m ago)   27h
+inventory-66859c4b47-72rw9    1/1     Running   0             18m
+inventory-66859c4b47-wtkfr    1/1     Running   0             18m
+orders-1                      1/1     Running   1 (40m ago)   24h
+virt-launcher-jumpbox-8gwpn   2/2     Running   0             39m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Which image each pod runs
+kubectl -n team-a get pods -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[0].image,STATUS:.status.phase
+NAME                          IMAGE                                                  STATUS
+debugbox-5d84f78d8c-mmsb2     mibtisam/debugbox:lite-1.2.0                           Running
+inventory-66859c4b47-72rw9    mibtisam/python-monolith:latest                        Running
+inventory-66859c4b47-wtkfr    mibtisam/python-monolith:latest                        Running
+orders-1                      ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie   Running
+virt-launcher-jumpbox-8gwpn   quay.io/kubevirt/virt-launcher:v1.10.0                 Running
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Progressing
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # READY and SYNCED for every platform resource. Look for one that isn't True
+kubectl get tenants
+NAME     NAMESPACE   KCP-WORKSPACE                                  SIZE    SYNCED   READY   RESPONSIVE   COMPOSITION   AGE
+team-a   team-a      https://172.16.0.2:6443/clusters/root:team-a   small   True     False   True         tenant        28h
+team-b   team-b      https://172.16.0.2:6443/clusters/root:team-b   small   True     False   True         tenant        28h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl -n team-a get postgres,virtualmachines.platform.example.org 2>/dev/null || kubectl -n team-a get postgres,virtualmachine
+NAME                                      ENDPOINT                    SECRET               SYNCED   READY   RESPONSIVE   COMPOSITION     AGE
+postgres.platform.ibtisam-iq.com/orders   orders-rw.team-a.svc:5432   orders-credentials   True     False   True         postgres-cnpg   24h
+
+NAME                                 AGE   STATUS    READY
+virtualmachine.kubevirt.io/jumpbox   22h   Running   True
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Argo CD's own view of each resource's health, including any message
+kubectl -n argocd get application tenants -o yaml | grep -B2 -A4 "health:"
+status:
+  controllerNamespace: argocd
+  health:
+    lastTransitionTime: "2026-12-21T19:48:53Z"
+    message: Caused by apps/Deployment:team-a/inventory, platform.ibtisam-iq.com/Postgres:team-a/orders,
+      platform.ibtisam-iq.com/Tenant:team-a and 1 more
+    status: Progressing
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Re-creates the tenants/ storage, the Kubernetes login and the team rules in OpenBao - Play restarted.
+./platform/openbao/setup.sh team-a team-b
+Success! Enabled the kv-v2 secrets engine at: tenants/
+Success! Enabled kubernetes auth method at: kubernetes/
+configured tenant team-a
+configured tenant team-b
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Writes a fresh password for team-a's orders database
+./platform/openbao/seed.sh team-a orders
+wrote tenants/team-a/orders (new password, 20:15:37 UTC)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected after a minute: both READY True
+kubectl get secretstore -A
+NAMESPACE   NAME      AGE   STATUS                  CAPABILITIES   READY
+team-a      openbao   28h   InvalidProviderConfig   ReadWrite      False
+team-b      openbao   28h   InvalidProviderConfig   ReadWrite      False
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl get secretstore -A
+NAMESPACE   NAME      AGE   STATUS   CAPABILITIES   READY
+team-a      openbao   28h   Valid    ReadWrite      True
+team-b      openbao   28h   Valid    ReadWrite      True
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: orders-credentials SecretSynced, READY True
+kubectl -n team-a get externalsecret
+NAME                 STORETYPE     STORE     REFRESH INTERVAL   STATUS         READY   LAST SYNC
+orders-credentials   SecretStore   openbao   1m                 SecretSynced   True    58s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: tenants Synced and Healthy
+kubectl -n argocd get applications
+NAME            SYNC STATUS   HEALTH STATUS
+platform-apis   Synced        Healthy
+tenants         Synced        Healthy
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Argo CD's ownership mark on a thing you applied by hand in Stage 6. Expected: a line with argocd.argoproj.io/tracking-id
+kubectl -n team-a get postgres orders -o jsonpath='{.metadata.annotations}{"\n"}' | tr ',' '\n' | grep -i argocd
+{"argocd.argoproj.io/tracking-id":"tenants:platform.ibtisam-iq.com/Postgres:team-a/orders"
+\"metadata\":{\"annotations\":{\"argocd.argoproj.io/tracking-id\":\"tenants:platform.ibtisam-iq.com/Postgres:team-a/orders\"}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Still only one database: nothing new was created, only adopted. Expected: orders
+kubectl -n team-a get postgres
+NAME     ENDPOINT                    SECRET               SYNCED   READY   RESPONSIVE   COMPOSITION     AGE
+orders   orders-rw.team-a.svc:5432   orders-credentials   True     True    True         postgres-cnpg   24h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Is the argocd CLI installed? Expected: not installed
+command -v argocd || echo "not installed"
+not installed
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Where it goes. Expected: not-writable as ibtisam (same as kcp and virtctl)
+[ -w /usr/local/bin ] && echo writable || echo not-writable
+not-writable
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Downloads argocd v3.6.6 into /tmp
+curl -fsSLo /tmp/argocd https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-linux-amd64
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # install = copy and make executable in one step; sudo because /usr/local/bin is root's
+sudo install -m 0755 /tmp/argocd /usr/local/bin/argocd
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: argocd: v3.6.6+...
+argocd version --client --short
+argocd: v3.6.6+3d73af9
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Makes argocd your default namespace for now
+kubectl config set-context --current --namespace=argocd
+Context "kind-platform" modified.
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The tenants Application, with one row per object it manages
+argocd app get tenants --core
+Name:               argocd/tenants
+Project:            default
+Server:             https://kubernetes.default.svc
+Namespace:          
+URL:                https://argocd.example.com/applications/tenants
+Source:
+- Repo:             https://github.com/ibtisam-iq/crossplane-self-service-platform.git
+  Target:           main
+  Path:             examples
+SyncWindow:         Sync Allowed
+Sync Policy:        Automated
+Sync Status:        Synced to main (bd451ea)
+Health Status:      Healthy
+
+GROUP                    KIND            NAMESPACE  NAME       STATUS  HEALTH   HOOK  MESSAGE
+                         Service         team-a     inventory  Synced  Healthy        service/inventory configured
+apps                     Deployment      team-a     inventory  Synced  Healthy        deployment.apps/inventory configured
+platform.ibtisam-iq.com  VirtualMachine  team-a     jumpbox    Synced  Healthy        virtualmachine.platform.ibtisam-iq.com/jumpbox configured
+platform.ibtisam-iq.com  Postgres        team-a     orders     Synced  Healthy        postgres.platform.ibtisam-iq.com/orders configured
+platform.ibtisam-iq.com  Tenant                     team-a     Synced  Healthy        tenant.platform.ibtisam-iq.com/team-a configured
+platform.ibtisam-iq.com  Tenant                     team-b     Synced  Healthy        tenant.platform.ibtisam-iq.com/team-b configured
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Back to default, so later kubectl commands are not surprised
+kubectl config set-context --current --namespace=default
+Context "kind-platform" modified.
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: only orders
+kubectl -n team-a get postgres
+NAME     ENDPOINT                    SECRET               SYNCED   READY   RESPONSIVE   COMPOSITION     AGE
+orders   orders-rw.team-a.svc:5432   orders-credentials   True     True    True         postgres-cnpg   24h
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # OpenBao must still have its tenants/ area (it is lost on a restart, I-05). Expected: team-a/ and team-b/
+bao kv list tenants/
+-bash: bao: command not found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ TOKEN=$(kubectl -n platform-system get secret openbao-dev-values -o jsonpath='{.data.token}' | base64 -d)
+bao() { kubectl -n openbao exec -i openbao-0 -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN="$TOKEN" bao "$@"; }
+
+ibtisam@dev-machine:~/projects/project-9-reference $ bao kv list tenants/
+Keys
+----
+team-a/
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Step 1, platform team: the password first. Expected: wrote tenants/team-a/payments (new password, ...)
+./platform/openbao/seed.sh team-a payments
+wrote tenants/team-a/payments (new password, 20:27:46 UTC)
+
+ibtisam@dev-machine:~/projects/project-9-reference $ bao kv list tenants/
+Keys
+----
+team-a/
+
+ibtisam-iq@laptop crossplane-self-service-platform % # A copy of orders-db.yaml with the name changed to payments (prints nothing)
+sed 's/name: orders/name: payments/' examples/team-a/orders-db.yaml > examples/team-a/payments-db.yaml
+zsh: unknown file attribute: i
+ibtisam-iq@laptop crossplane-self-service-platform % cat examples/team-a/payments-db.yaml
+apiVersion: platform.ibtisam-iq.com/v1alpha1
+kind: Postgres
+metadata:
+  name: payments
+  namespace: team-a
+spec:
+  parameters:
+    size: small
+    storage: 1Gi
+ibtisam-iq@laptop crossplane-self-service-platform % git add examples/team-a/payments-db.yaml
+ibtisam-iq@laptop crossplane-self-service-platform % git commit -m "feat(examples): team-a asks for a payments database"
+[main b4917aa] feat(examples): team-a asks for a payments database
+ 1 file changed, 9 insertions(+)
+ create mode 100644 examples/team-a/payments-db.yaml
+ibtisam-iq@laptop crossplane-self-service-platform % git push
+Enumerating objects: 8, done.
+Counting objects: 100% (8/8), done.
+Delta compression using up to 10 threads
+Compressing objects: 100% (5/5), done.
+Writing objects: 100% (5/5), 641 bytes | 641.00 KiB/s, done.
+Total 5 (delta 1), reused 0 (delta 0), pack-reused 0 (from 0)
+remote: Resolving deltas: 100% (1/1), completed with 1 local object.
+To https://github.com/ibtisam-iq/crossplane-self-service-platform.git
+   bd451ea..b4917aa  main -> main
+ibtisam-iq@laptop crossplane-self-service-platform %
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: orders AND payments
+kubectl -n team-a get postgres
+NAME       ENDPOINT                      SECRET                 SYNCED   READY   RESPONSIVE   COMPOSITION     AGE
+orders     orders-rw.team-a.svc:5432     orders-credentials     True     True    True         postgres-cnpg   24h
+payments   payments-rw.team-a.svc:5432   payments-credentials   True     True    True         postgres-cnpg   3m14s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The new database's pod. Expected: payments-1, 1/1 Running
+kubectl -n team-a get pods -l cnpg.io/cluster=payments
+NAME         READY   STATUS    RESTARTS   AGE
+payments-1   1/1     Running   0          3m37s

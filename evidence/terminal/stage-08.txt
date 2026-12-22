@@ -1,0 +1,239 @@
+# Stage 8 of 12: VirtualMachine API
+#
+# Done:            Installed KubeVirt with software emulation, published the VirtualMachine API,
+#                  ordered the jumpbox VM for team-a.
+# Result:          VM Running, SSH port reachable inside the tenant, console login works. The domain
+#                  type is qemu, which confirms emulation.
+# Troubleshooting: I-06, kubectl typed inside the guest console; leave the console with Ctrl+]. I-07
+#                  (open), the hostname is the VM name and not the cloud-init value; no impact.
+# Previous:        Stage 7, the tenant app and password rotation.
+# Next:            Stage 9, kcp workspaces.
+#
+# I-xx entries: docs/troubleshooting.md
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: Error from server (NotFound). KubeVirt is not installed
+kubectl get ns kubevirt
+Error from server (NotFound): namespaces "kubevirt" not found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Counts API kinds that mention kubevirt. Expected: 0
+kubectl api-resources | grep -ci kubevirt
+0
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Expected: No such file or directory. No hardware virtualization here, which is why we use emulation
+ls -l /dev/kvm
+ls: cannot access '/dev/kvm': No such file or directory
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The script writes virtctl into /usr/local/bin. Expected: writable if you are root; not-writable if you are ibtisam
+[ -w /usr/local/bin ] && echo writable || echo not-writable
+not-writable
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Lets you run the script as ./install.sh
+chmod +x platform/kubevirt/install.sh
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Same command, as root, with your own kubeconfig
+sudo env KUBECONFIG=$HOME/.kube/config nohup ./platform/kubevirt/install.sh > /tmp/kubevirt.log 2>&1 &
+[1] 149502
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Shows the log as it grows. Press Ctrl+C once you see KUBEVIRT_READY (a few minutes). Ctrl+C stops tail, not the script
+tail -f /tmp/kubevirt.log
+clusterrole.rbac.authorization.k8s.io/kubevirt-operator serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kubevirt-operator serverside-applied
+Warning: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[1].matchExpressions[0].key: node-role.kubernetes.io/master is use "node-role.kubernetes.io/control-plane" instead
+deployment.apps/virt-operator serverside-applied
+Waiting for deployment "virt-operator" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "virt-operator" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "virt-operator" rollout to finish: 1 of 2 updated replicas are available...
+deployment "virt-operator" successfully rolled out
+kubevirt.kubevirt.io/kubevirt serverside-applied
+kubevirt.kubevirt.io/kubevirt patched
+kubevirt.kubevirt.io/kubevirt condition met
+Client Version: version.Info{GitVersion:"v1.10.0", GitCommit:"b0c8f3da95be1137d2285198b89a1e2323ec9278", GitTreeState:"clean", BuildDate:"2026-11-18T17:15:18Z", GoVersion:"go1.26.10", Compiler:"gc", Platform:"linux/amd64"}
+KUBEVIRT_READY
+^C[1]+  Done                    sudo env KUBECONFIG=$HOME/.kube/config nohup ./platform/kubevirt/install.sh > /tmp/kubevirt.log 2>&1
+
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # KubeVirt's own pods. Expected: virt-operator (2), virt-api, virt-controller, virt-handler, all Running
+kubectl -n kubevirt get pods
+NAME                                        READY   STATUS    RESTARTS   AGE
+virt-api-79475b54cb-rchwx                   1/1     Running   0          7m39s
+virt-controller-5d7569b5dd-2bl22            1/1     Running   0          7m10s
+virt-controller-5d7569b5dd-kkjwj            1/1     Running   0          7m10s
+virt-exportproxy-bb5f7874d-4d4k5            1/1     Running   0          7m10s
+virt-exportproxy-bb5f7874d-jzs84            1/1     Running   0          7m10s
+virt-handler-b9sfm                          1/1     Running   0          7m10s
+virt-operator-6d4dd9c5c5-s9s9m              1/1     Running   0          8m18s
+virt-operator-6d4dd9c5c5-t2wln              1/1     Running   0          8m18s
+virt-template-apiserver-65cff7cd46-l2v6g    1/1     Running   0          7m10s
+virt-template-controller-69bcb7b765-78ljm   1/1     Running   0          7m10s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ k get deploy -n kubevirt 
+NAME                       READY   UP-TO-DATE   AVAILABLE   AGE
+virt-api                   1/1     1            1           8m9s
+virt-controller            2/2     2            2           7m40s
+virt-exportproxy           2/2     2            2           7m40s
+virt-operator              2/2     2            2           8m48s
+virt-template-apiserver    1/1     1            1           7m40s
+virt-template-controller   1/1     1            1           7m40s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The KubeVirt object's phase. Expected: Deployed
+kubectl -n kubevirt get kubevirt kubevirt -o jsonpath='{.status.phase}{"\n"}'
+Deployed
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The new kinds KubeVirt added. Look for VirtualMachine and VirtualMachineInstance
+kubectl api-resources --api-group=kubevirt.io
+NAME                                SHORTNAMES             APIVERSION       NAMESPACED   KIND
+kubevirts                           kv,kvs                 kubevirt.io/v1   true         KubeVirt
+virtualmachineinstancemigrations    vmim,vmims             kubevirt.io/v1   true         VirtualMachineInstanceMigration
+virtualmachineinstancepresets       vmipreset,vmipresets   kubevirt.io/v1   true         VirtualMachineInstancePreset
+virtualmachineinstancereplicasets   vmirs,vmirss           kubevirt.io/v1   true         VirtualMachineInstanceReplicaSet
+virtualmachineinstances             vmi,vmis               kubevirt.io/v1   true         VirtualMachineInstance
+virtualmachines                     vm,vms                 kubevirt.io/v1   true         VirtualMachine
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Counts kubevirt labels on the node. Expected: more than 0 (virt-handler marked the node as able to run VMs)
+kubectl get node platform-control-plane --show-labels | tr ',' '\n' | grep -c kubevirt
+331
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # virtctl is installed. Expected: a Client Version line
+virtctl version --client
+Client Version: version.Info{GitVersion:"v1.10.0", GitCommit:"b0c8f3da95be1137d2285198b89a1e2323ec9278", GitTreeState:"clean", BuildDate:"2026-11-18T17:15:18Z", GoVersion:"go1.26.10", Compiler:"gc", Platform:"linux/amd64"}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # KubeVirt's own VM objects in team-a. Expected: No resources found
+kubectl -n team-a get vm,vmi
+No resources found in team-a namespace.
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Any VM pods? Expected: no output
+kubectl -n team-a get pods | grep virt-launcher
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Writes a test order to /tmp/vm-xr.yaml (prints nothing)
+printf 'apiVersion: platform.ibtisam-iq.com/v1alpha1\nkind: VirtualMachine\nmetadata: {name: jumpbox, namespace: team-a}\nspec:\n  parameters: {instanceType: v1.small, image: quay.io/kubevirt/cirros-container-disk-demo:v1.10.0, running: true}\n' > /tmp/vm-xr.yaml
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Shows what the recipe would build: the kinds, the runStrategy and the memory lines
+crossplane composition render /tmp/vm-xr.yaml apis/virtualmachine/composition.yaml platform/crossplane/functions.yaml | grep -E '^kind:|runStrategy|memory:'
+kind: VirtualMachine
+kind: Service
+kind: VirtualMachine
+  runStrategy: Always
+            memory: 256Mi
+            memory: 256Mi
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The menu entry
+kubectl apply -f apis/virtualmachine/xrd.yaml
+compositeresourcedefinition.apiextensions.crossplane.io/virtualmachines.platform.ibtisam-iq.com created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Waits until Kubernetes accepts the new kind. Expected: condition met
+kubectl wait xrd virtualmachines.platform.ibtisam-iq.com --for=condition=Established --timeout=30s
+compositeresourcedefinition.apiextensions.crossplane.io/virtualmachines.platform.ibtisam-iq.com condition met
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The recipe
+kubectl apply -f apis/virtualmachine/composition.yaml
+composition.apiextensions.crossplane.io/virtualmachine-kubevirt created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # team-a asks for its VM
+kubectl apply -f examples/team-a/vm.yaml
+virtualmachine.platform.ibtisam-iq.com/jumpbox created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ sleep 60
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Your order, with the STATE and IP columns from the XRD
+kubectl -n team-a get virtualmachines.platform.ibtisam-iq.com
+NAME      STATE     IP              SYNCED   READY   RESPONSIVE   COMPOSITION               AGE
+jumpbox   Running   10.96.235.205   True     True    True         virtualmachine-kubevirt   2m3s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The running instance KubeVirt created
+kubectl -n team-a get vmi
+NAME      AGE     PHASE     IP              NODENAME                 READY
+jumpbox   2m33s   Running   192.168.7.251   platform-control-plane   True
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # All three VM objects together: yours, KubeVirt's VirtualMachine, and the instance
+kubectl -n team-a get virtualmachine.platform.ibtisam-iq.com,vm,vmi
+NAME                                             STATE     IP              SYNCED   READY   RESPONSIVE   COMPOSITION               AGE
+virtualmachine.platform.ibtisam-iq.com/jumpbox   Running   10.96.235.205   True     True    True         virtualmachine-kubevirt   3m34s
+
+NAME                                 AGE     STATUS    READY
+virtualmachine.kubevirt.io/jumpbox   3m34s   Running   True
+
+NAME                                         AGE     PHASE     IP              NODENAME                 READY
+virtualmachineinstance.kubevirt.io/jumpbox   3m34s   Running   192.168.7.251   platform-control-plane   True
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The pod QEMU runs in. -o wide adds its IP and node
+kubectl -n team-a get pods -l kubevirt.io=virt-launcher -o wide
+NAME                          READY   STATUS    RESTARTS   AGE    IP              NODE                     NOMINATED NODE   READINESS GATES
+virt-launcher-jumpbox-74q2f   2/2     Running   0          4m5s   192.168.7.251   platform-control-plane   <none>           1/1
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # team-a's Services. Expected: a new jumpbox-ssh on port 22, next to inventory and the orders-* ones
+kubectl -n team-a get svc
+NAME          TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
+inventory     ClusterIP   10.96.112.6     <none>        80/TCP     65m
+jumpbox-ssh   ClusterIP   10.96.235.205   <none>        22/TCP     4m46s
+orders-r      ClusterIP   10.96.160.119   <none>        5432/TCP   99m
+orders-ro     ClusterIP   10.96.39.148    <none>        5432/TCP   99m
+orders-rw     ClusterIP   10.96.58.217    <none>        5432/TCP   99m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The order and what it built, as one tree
+crossplane resource trace virtualmachines.platform.ibtisam-iq.com/jumpbox -n team-a
+NAME                                 SYNCED   READY   STATUS
+VirtualMachine/jumpbox (team-a)      True     True    Available
+├─ VirtualMachine/jumpbox (team-a)   -        True    
+└─ Service/jumpbox-ssh (team-a)      -        -       
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The last 5 lines the guest printed while booting
+kubectl -n team-a logs -l kubevirt.io=virt-launcher -c guest-console-log --tail=5
+\___//_//_/  /_/   \____/___/ 
+   http://cirros-cloud.net
+
+
+login as 'cirros' user. default password: 'gocubsgo'. use 'sudo' for root.
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # nc -z = only test the port, -v = say what happened, -w 4 = give up after 4 seconds
+kubectl -n team-a exec deploy/debugbox -- nc -zv -w 4 jumpbox-ssh 22
+Connection to jumpbox-ssh (10.96.235.205) 22 port [tcp/ssh] succeeded!
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The virt-launcher pod's CPU and memory requests and limits
+kubectl -n team-a get pod -l kubevirt.io=virt-launcher -o jsonpath='{.items[0].spec.containers[0].resources}{"\n"}'
+{"limits":{"cpu":"500m","devices.kubevirt.io/tun":"1","memory":"546832385"},"requests":{"cpu":"100m","devices.kubevirt.io/tun":"1","ephemeral-storage":"50M","memory":"546832385"}}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Log in as cirros / gocubsgo. Leave the console with Ctrl+]
+virtctl console jumpbox -n team-a
+Successfully connected to jumpbox console. Press Ctrl+] or Ctrl+5 to exit console.
+                                                                                  hostname
+Password: 
+Login incorrect
+jumpbox login: cirros
+Password: 
+Login timed out after 60 seconds
+
+login as 'cirros' user. default password: 'gocubsgo'. use 'sudo' for root.
+jumpbox login: cirros
+Password: 
+$ hostname
+jumpbox
+$ # Saves the pod name in P (prints nothing)
+$ P=$(kubectl -n team-a get pod -l kubevirt.io=virt-launcher -o name)
+-sh: kubectl: not found
+$ whoami
+cirros
+$ cat /opt/os-release
+cat: can't open '/opt/os-release': No such file or directory
+$ ^C
+$ ^C
+$ ^C
+$ ^C
+$ logout
+-sh: logout: not found
+$ ^C
+$ q
+-sh: q: not found
+$ q!
+-sh: q!: not found
+$ 
+
+ibtisam@dev-machine:~ $ # Saves the pod name in P (prints nothing)
+P=$(kubectl -n team-a get pod -l kubevirt.io=virt-launcher -o name)
+
+ibtisam@dev-machine:~ $ # Asks libvirt inside the pod how it started this VM, and shows only the <domain ...> line
+kubectl -n team-a exec $P -c compute -- sh -c 'virsh -c qemu+unix:///session?socket=/var/run/libvirt/virtqemud-sock dumpxml team-a_jumpbox | grep -E "<domain"'
+<domain type='qemu' id='1'>
+

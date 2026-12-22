@@ -1,0 +1,19 @@
+# Validation: what the API refuses, and what it does not stop
+#
+# Done:            On a later build of the platform, 22 Dec 2026: sent two bad database requests,
+#                  then a privileged pod as a member of team-a. All with --dry-run=server, so the
+#                  API server decides but nothing is created.
+# Result:          Both bad requests were refused. The privileged pod was accepted: tenant
+#                  namespaces have no Pod Security level.
+#
+# Header added afterwards. The lines starting with $ name each test; the rest is the original output.
+# ==================================================================================================
+
+$ size: huge
+The Postgres "orders" is invalid: spec.parameters.size: Unsupported value: "huge": supported values: "small", "medium"
+$ storage: 1gb
+The Postgres "orders" is invalid: spec.parameters.storage: Invalid value: "1gb": spec.parameters.storage in body should match '^[1-9][0-9]*(Mi|Gi)$'
+$ privileged + hostNetwork + hostPath as team-a-admins
+pod/escape created (server dry run)
+NAME     STATUS   AGE     LABELS
+team-a   Active   3m12s   crossplane.io/composite=team-a,kubernetes.io/metadata.name=team-a,platform.ibtisam-iq.com/tenant=true

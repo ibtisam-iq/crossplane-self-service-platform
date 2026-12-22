@@ -1,0 +1,123 @@
+# Stage 6 of 12: Postgres API
+#
+# Done:            Published the Postgres API, ordered the orders database for team-a, tried to read
+#                  a team-b secret from team-a.
+# Result:          Database healthy, its password delivered from OpenBao. The cross-tenant read was
+#                  refused with 403. Isolation 8 of 8 PASS.
+# Troubleshooting: None.
+# Previous:        Stage 5, the Tenant API, and restart-recovery.txt.
+# Next:            Stage 7, the tenant app and password rotation.
+#
+# Header added afterwards. Everything below this line is the original terminal output.
+# ==================================================================================================
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Only one kind in your group so far
+kubectl api-resources --api-group=platform.ibtisam-iq.com
+NAME      SHORTNAMES   APIVERSION                         NAMESPACED   KIND
+tenants                platform.ibtisam-iq.com/v1alpha1   false        Tenant
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # What team-a holds now
+kubectl -n team-a get externalsecret,secret,cluster.postgresql.cnpg.io,pods,svc,pvc
+NAME                            READY   STATUS    RESTARTS      AGE
+pod/debugbox-5d84f78d8c-mmsb2   1/1     Running   1 (40m ago)   3h28m
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl apply -f apis/postgres/xrd.yaml
+compositeresourcedefinition.apiextensions.crossplane.io/postgres.platform.ibtisam-iq.com created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl wait xrd postgres.platform.ibtisam-iq.com --for=condition=Established --timeout=30s
+compositeresourcedefinition.apiextensions.crossplane.io/postgres.platform.ibtisam-iq.com condition met
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl apply -f apis/postgres/composition.yaml
+composition.apiextensions.crossplane.io/postgres-cnpg created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl apply -f examples/team-a/orders-db.yaml
+postgres.platform.ibtisam-iq.com/orders created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ sleep 40
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The order, with the columns from the XRD
+kubectl -n team-a get postgres
+NAME     ENDPOINT                    SECRET               SYNCED   READY   RESPONSIVE   COMPOSITION     AGE
+orders   orders-rw.team-a.svc:5432   orders-credentials   True     True    True         postgres-cnpg   4m22s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The order and the 2 objects it built
+crossplane resource trace postgres/orders -n team-a
+NAME                                            SYNCED   READY   STATUS
+Postgres/orders (team-a)                        True     True    Available
+├─ ExternalSecret/orders-credentials (team-a)   -        True    SecretSynced: secret synced
+└─ Cluster/orders (team-a)                      -        True    ClusterIsReady: Cluster is Ready
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The Secret's type and labels (not its contents)
+kubectl -n team-a get secret orders-credentials -o jsonpath='{.type} {.metadata.labels}{"\n"}'
+kubernetes.io/basic-auth {"cnpg.io/reload":"true","reconcile.external-secrets.io/created-by":"0443bb0b28192e250978d15c978b5fb4a6603046e41aa6d07ee55989","reconcile.external-secrets.io/managed":"true"}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Your group now has two kinds
+kubectl api-resources --api-group=platform.ibtisam-iq.com
+NAME       SHORTNAMES   APIVERSION                         NAMESPACED   KIND
+postgres                platform.ibtisam-iq.com/v1alpha1   true         Postgres
+tenants                 platform.ibtisam-iq.com/v1alpha1   false        Tenant
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # The ExternalSecret, the Secret it made, and the CNPG Cluster
+kubectl -n team-a get externalsecret,secret,cluster.postgresql.cnpg.io
+NAME                                                    STORETYPE     STORE     REFRESH INTERVAL   STATUS         READY   LAST SYNC
+externalsecret.external-secrets.io/orders-credentials   SecretStore   openbao   1m                 SecretSynced   True    8s
+
+NAME                        TYPE                       DATA   AGE
+secret/orders-ca            Opaque                     2      7m8s
+secret/orders-credentials   kubernetes.io/basic-auth   2      7m8s
+secret/orders-replication   kubernetes.io/tls          2      7m8s
+secret/orders-server        kubernetes.io/tls          2      7m8s
+
+NAME                                AGE    INSTANCES   READY   STATUS                     PRIMARY
+cluster.postgresql.cnpg.io/orders   7m8s   1           1       Cluster in healthy state   orders-1
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # What CNPG built from the Cluster
+kubectl -n team-a get pods,svc,pvc -l cnpg.io/cluster=orders
+NAME           READY   STATUS    RESTARTS   AGE
+pod/orders-1   1/1     Running   0          7m33s
+
+NAME                TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
+service/orders-r    ClusterIP   10.96.160.119   <none>        5432/TCP   7m33s
+service/orders-ro   ClusterIP   10.96.39.148    <none>        5432/TCP   7m33s
+service/orders-rw   ClusterIP   10.96.58.217    <none>        5432/TCP   7m33s
+
+NAME                             STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/orders-1   Bound    pvc-15cb602a-1033-4a27-95f8-9a64502bfcfb   1Gi        RWO            standard       <unset>                 7m33s
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # CNPG reports that it manages the app user's password
+kubectl -n team-a get cluster orders -o jsonpath='{.status.managedRolesStatus}{"\n"}'
+{"byStatus":{"reconciled":["app"],"reserved":["postgres","cnpg_metrics_exporter","streaming_replica"]},"passwordStatus":{"app":{"resourceVersion":"208939","transactionID":667}}}
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl apply -f demo/steal-secret.yaml
+externalsecret.external-secrets.io/steal-team-b created
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Did it sync?
+kubectl -n team-a get externalsecret steal-team-b
+NAME           STORETYPE     STORE     REFRESH INTERVAL   STATUS              READY   LAST SYNC
+steal-team-b   SecretStore   openbao   30s                SecretSyncedError   False   
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Was a Secret created?
+kubectl -n team-a get secret stolen
+Error from server (NotFound): secrets "stolen" not found
+
+ibtisam@dev-machine:~/projects/project-9-reference $ # Why: OpenBao's answer, from ESO's log
+kubectl -n external-secrets logs deploy/external-secrets --tail=200 | grep steal-team-b | grep -o 'Code: 403[^"]*' | head -1
+Code: 403. Errors:\n\n* 1 error occurred:\n\t* permission denied\n\n
+
+ibtisam@dev-machine:~/projects/project-9-reference $ kubectl -n team-a delete externalsecret steal-team-b
+externalsecret.external-secrets.io "steal-team-b" deleted from team-a namespace
+
+ibtisam@dev-machine:~/projects/project-9-reference $ ./demo/isolation.sh
+== RBAC: what can team-a-admins do in team-a?
+PASS  can create postgres
+PASS  can create deployments
+PASS  cannot delete networkpolicies
+PASS  cannot patch resourcequotas
+PASS  cannot read team-b
+== Network: start a web server in team-b and a DebugBox in each tenant
+PASS  team-b reaches its own web (200)
+command terminated with exit code 28
+PASS  team-a blocked from team-b (timeout)
+command terminated with exit code 28
+PASS  team-a blocked from OpenBao (timeout)
+
