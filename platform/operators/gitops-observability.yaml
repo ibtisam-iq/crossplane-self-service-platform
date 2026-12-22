@@ -1,0 +1,77 @@
+# Argo CD and the Prometheus stack, installed by provider-helm.
+# The platform-system namespace must exist first: cnpg-release.yaml creates it.
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: argocd
+  namespace: platform-system
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: in-cluster
+  forProvider:
+    chart:
+      name: argo-cd
+      repository: https://argoproj.github.io/argo-helm
+      version: "10.20.12"
+    namespace: argocd
+    # The Release is Ready only when the chart's pods are up. Same below.
+    wait: true
+    values:
+      # The lab uses no SSO and no notifications.
+      dex:
+        enabled: false
+      notifications:
+        enabled: false
+      configs:
+        cm:
+          # Annotation tracking is the default since Argo CD 3.0. Kept explicit because the
+          # Crossplane guide for Argo CD requires it.
+          application.resourceTrackingMethod: annotation
+          # Argo CD does not know what "healthy" means for the platform's XRs. This Lua reads
+          # the Crossplane Synced/Ready conditions and reports them as Argo CD health.
+          resource.customizations.health.platform.ibtisam-iq.com_Tenant: &xrhealth |
+            hs = { status = "Progressing", message = "Waiting for Crossplane" }
+            if obj.status ~= nil and obj.status.conditions ~= nil then
+              for _, c in ipairs(obj.status.conditions) do
+                if c.type == "Synced" and c.status == "False" then
+                  hs.status = "Degraded"; hs.message = c.message or c.reason; return hs
+                end
+                if c.type == "Ready" and c.status == "True" then
+                  hs.status = "Healthy"; hs.message = "Ready"
+                end
+              end
+            end
+            return hs
+          resource.customizations.health.platform.ibtisam-iq.com_Postgres: *xrhealth
+          resource.customizations.health.platform.ibtisam-iq.com_VirtualMachine: *xrhealth
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: kube-prometheus-stack
+  namespace: platform-system
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: in-cluster
+  forProvider:
+    chart:
+      name: kube-prometheus-stack
+      repository: https://prometheus-community.github.io/helm-charts
+      version: "96.9.0"
+    namespace: monitoring
+    wait: true
+    values:
+      # Both off to save memory. Without Alertmanager, alerts show in Prometheus but notify nobody.
+      alertmanager:
+        enabled: false
+      nodeExporter:
+        enabled: false
+      prometheus:
+        prometheusSpec:
+          retention: 6h
+          # Load monitors and rules without this chart's release label; by default they are ignored.
+          podMonitorSelectorNilUsesHelmValues: false
+          serviceMonitorSelectorNilUsesHelmValues: false
+          ruleSelectorNilUsesHelmValues: false

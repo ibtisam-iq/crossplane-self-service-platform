@@ -1,0 +1,72 @@
+# OpenBao, External Secrets Operator and Reloader, installed by provider-helm.
+# Run bootstrap/secrets.sh first: the OpenBao Release reads its Secret.
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: openbao
+  namespace: platform-system
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: in-cluster
+  forProvider:
+    chart:
+      name: openbao
+      repository: https://openbao.github.io/openbao-helm
+      version: "0.30.9"
+    namespace: openbao
+    # The Release is Ready only when the chart's pods are up. Same below.
+    wait: true
+    values:
+      # External Secrets Operator delivers the secrets, so the sidecar injector is not needed.
+      injector:
+        enabled: false
+      server:
+        # Lab only: data stays in memory. After a restart re-run setup.sh, then seed.sh.
+        dev:
+          enabled: true
+    # The dev root token is NOT in Git: it comes from a Secret created by bootstrap/secrets.sh
+    # A namespaced Release reads Secrets only from its own namespace, so there is no namespace field.
+    valuesFrom:
+    - secretKeyRef:
+        name: openbao-dev-values
+        key: values.yaml
+        optional: false
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: external-secrets
+  namespace: platform-system
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: in-cluster
+  forProvider:
+    chart:
+      name: external-secrets
+      repository: https://charts.external-secrets.io
+      version: "3.0.0"
+    namespace: external-secrets
+    wait: true
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: reloader
+  namespace: platform-system
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: in-cluster
+  forProvider:
+    chart:
+      name: reloader
+      repository: https://stakater.github.io/stakater-charts
+      version: "2.2.21"
+    namespace: reloader
+    wait: true
+    values:
+      reloader:
+        # The default strategy adds an env var to the pod template, which Argo CD reports as drift.
+        reloadStrategy: annotations

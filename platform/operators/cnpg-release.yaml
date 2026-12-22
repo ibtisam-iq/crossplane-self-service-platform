@@ -1,0 +1,26 @@
+# CloudNativePG, installed by provider-helm.
+# Change it here only: a manual helm rollback fails with field conflicts against provider-helm.
+apiVersion: v1
+kind: Namespace
+metadata:
+  # Holds the platform's Release objects; each chart installs into its own namespace.
+  name: platform-system
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: cloudnative-pg
+  namespace: platform-system
+spec:
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: in-cluster
+  forProvider:
+    chart:
+      name: cloudnative-pg
+      repository: https://cloudnative-pg.github.io/charts
+      version: "0.30.0"
+    namespace: cnpg-system
+    skipCreateNamespace: false
+    # The Release is Ready only when the chart's pods are up.
+    wait: true
