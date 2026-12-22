@@ -1,0 +1,82 @@
+# What Crossplane may create for the three APIs: only the kinds their compositions use.
+# The label makes Kubernetes aggregate these rules into Crossplane's own ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crossplane-compose-tenant
+  labels:
+    rbac.crossplane.io/aggregate-to-crossplane: "true"
+rules:
+- apiGroups: [""]
+  resources: [namespaces, resourcequotas, limitranges, serviceaccounts]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [rolebindings]
+  verbs: [get, list, watch, create, update, patch, delete]
+# bind lets Crossplane grant tenant-admin without holding all its permissions. No 'escalate'.
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterroles]
+  verbs: [bind]
+  resourceNames: [tenant-admin]
+- apiGroups: [external-secrets.io]
+  resources: [secretstores, externalsecrets]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [postgresql.cnpg.io]
+  resources: [clusters]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [kubevirt.io]
+  resources: [virtualmachines]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [services]
+  verbs: [get, list, watch, create, update, patch, delete]
+---
+# What a tenant's owner group may do inside its own namespace.
+# Static and shipped by the platform team: Crossplane only binds it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tenant-admin
+rules:
+- apiGroups: [platform.ibtisam-iq.com]
+  resources: [postgres, virtualmachines]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [get, list, watch, create, update, patch, delete]
+# No rule for Secrets, but a pod created here can still mount one from the namespace.
+- apiGroups: [""]
+  resources: [pods, pods/log, services, configmaps]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [external-secrets.io]
+  resources: [externalsecrets]
+  verbs: [get, list, watch]
+# Read-only: a tenant sees its limits and network rules but cannot change them.
+- apiGroups: [""]
+  resources: [resourcequotas, limitranges]
+  verbs: [get, list, watch]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, watch]
+---
+# OpenBao accepts connections only from External Secrets Operator.
+# Tenant policies filter only traffic into tenant namespaces, so OpenBao needs its own.
+# The openbao namespace must exist first: platform/operators/releases.yaml creates it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-only-external-secrets
+  namespace: openbao
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: external-secrets
+    ports:
+    - {port: 8200, protocol: TCP}
